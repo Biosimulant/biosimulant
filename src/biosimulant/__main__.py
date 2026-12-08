@@ -93,6 +93,9 @@ COMMANDS: tuple[tuple[str, str], ...] = (
     ("labs inspect-owned", "Inspect lab-owned model sources"),
     ("labs validate", "Validate a lab"),
     ("labs capabilities", "Check local CPU, memory, and GPU support"),
+    ("labs preflight", "Inspect local inputs, software and allocated resources without execution"),
+    ("labs prepare", "Prepare and verify a reusable local Lab environment"),
+    ("labs server-kit", "Export a pinned Linux and Slurm execution kit"),
     ("labs run", "Run a lab"),
     ("labs serve", "Serve a lab locally"),
     ("labs package", "Build a lab package"),
@@ -972,7 +975,7 @@ def _run_legacy(argv: list[str], options: GlobalOptions) -> Any:
         delegated.append("--json")
         stdout: io.StringIO
         stderr: io.StringIO
-        if delegated[:2] == ["labs", "run"]:
+        if delegated[:2] in (["labs", "run"], ["labs", "prepare"]):
             # Runs can take minutes: forward model output to the real stderr
             # while capturing it, so a watcher can tell the run is alive.
             stdout = _LiveCaptureStream(sys.stderr, skip_json_result=True)

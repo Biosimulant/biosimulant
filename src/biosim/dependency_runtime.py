@@ -252,6 +252,7 @@ def isolated_environment(
     process_tracker: Callable[[Any], Any] | None = None,
     cancel_checker: Callable[[], None] | None = None,
     setup: tuple[dict, Path] | None = None,
+    environment_root: Path | None = None,
 ) -> Iterator[Path]:
     from .managed_runtime import _local_source_spec, _uv_command, _venv_python_path
 
@@ -269,9 +270,16 @@ def isolated_environment(
                 raise SetupError("runtime_setup_timeout", "Environment preparation exceeded its one-hour deadline.")
         callbacks["cancel_checker"] = check_preparation
     uv = _uv_command()
-    with tempfile.TemporaryDirectory(prefix="biosimulant-lab-env-") as directory:
+    # Explicit server preparation owns its prefix and keeps it after this call.
+    # Ordinary execution retains its disposable environment contract.
+    directory_context = (
+        nullcontext(str(environment_root)) if environment_root is not None
+        else tempfile.TemporaryDirectory(prefix="biosimulant-lab-env-")
+    )
+    with directory_context as directory:
         root = Path(directory)
-        run_dependency_command([*uv, "venv", "--python", str(python), str(root)], **callbacks)
+        run_dependency_command([*uv, "venv", *(["--allow-existing"] if environment_root is not None else []),
+                                "--python", str(python), str(root)], **callbacks)
         executable = _venv_python_path(root)
         if setup is not None:
             from .runtime_setup import execute_setup

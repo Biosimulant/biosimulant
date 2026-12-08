@@ -127,7 +127,7 @@ def _cuda_devices() -> list[dict[str, Any]]:
         result = subprocess.run(
             [
                 executable,
-                "--query-gpu=name,memory.total",
+                "--query-gpu=index,uuid,name,memory.total",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -140,15 +140,16 @@ def _cuda_devices() -> list[dict[str, Any]]:
     if result.returncode != 0:
         return []
     devices: list[dict[str, Any]] = []
-    for line in result.stdout.splitlines():
-        name, separator, memory = line.partition(",")
-        if not separator or not name.strip():
+    import csv
+    for row in csv.reader(result.stdout.splitlines()):
+        if len(row) != 4:
             continue
+        index, uuid, name, memory = (part.strip() for part in row)
         try:
             memory_mb = int(memory.strip())
         except ValueError:
             memory_mb = None
-        devices.append({"name": name.strip(), "memory_mb": memory_mb})
+        devices.append({"index": index, "uuid": uuid, "name": name, "memory_mb": memory_mb})
     return devices
 
 
@@ -158,10 +159,30 @@ def detect_host_execution_capabilities() -> dict[str, Any]:
     system = platform.system() or "unknown"
     machine = platform.machine() or "unknown"
     cuda_devices = _cuda_devices()
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if visible is not None:
+        selected = [part.strip() for part in visible.split(",") if part.strip()]
+        if not selected or selected == ["-1"]:
+            cuda_devices = []
+        elif all(part.isdigit() for part in selected):
+            cuda_devices = [device for i, device in enumerate(cuda_devices) if str(device.get("index", i)) in selected]
+        elif all(part.startswith("GPU-") for part in selected):
+            visible_devices = []
+            for identifier in selected:
+                matches = [device for device in cuda_devices if device.get("uuid", "").startswith(identifier)]
+                if len(matches) != 1:
+                    visible_devices = []
+                    break
+                visible_devices.extend(matches)
+            cuda_devices = visible_devices
+        else:
+            # A full physical GPU's memory is not a MIG allocation. Refuse to
+            # claim physical resources when the driver probe cannot verify it.
+            cuda_devices = []
     mps_hardware = system == "Darwin" and machine.lower() in {"arm64", "aarch64"}
     return {
         "platform": {"system": system, "machine": machine},
-        "cpu": {"logical_cores": os.cpu_count(), "memory_mb": _total_memory_mb()},
+        "cpu": allocated_cpu_memory(),
         "accelerators": {
             "cuda": {
                 "available": bool(cuda_devices),
@@ -175,6 +196,47 @@ def detect_host_execution_capabilities() -> dict[str, Any]:
             },
         },
     }
+
+
+def allocated_cpu_memory() -> dict[str, Any]:
+    """Conservative per-process bounds, including common Slurm and cgroup limits."""
+    cores = os.cpu_count()
+    memory = _total_memory_mb()
+    bounds = [float(cores)] if cores else []
+    try:
+        bounds.append(float(len(os.sched_getaffinity(0))))
+    except (AttributeError, OSError):
+        pass
+    value = os.environ.get("SLURM_CPUS_PER_TASK", "")
+    if value.isdigit() and int(value) > 0:
+        bounds.append(float(value))
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if quota != "max" and int(period) > 0:
+            bounds.append(int(quota) / int(period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text())
+            if quota > 0 and period > 0:
+                bounds.append(quota / period)
+        except (OSError, ValueError):
+            pass
+    cpu_bound = min(bounds) if bounds else None
+    memory_bounds = [memory] if memory else []
+    for location in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            limit = int(Path(location).read_text()) // (1024 * 1024)
+            if limit > 0:
+                memory_bounds.append(limit)
+        except (OSError, ValueError):
+            pass
+    for key, factor in (("SLURM_MEM_PER_NODE", 1), ("SLURM_MEM_PER_CPU", cpu_bound)):
+        limit = os.environ.get(key, "")
+        if limit.isdigit() and int(limit) > 0 and factor:
+            memory_bounds.append(int(int(limit) * factor))
+    return {"logical_cores": cpu_bound, "memory_mb": min(memory_bounds) if memory_bounds else None,
+            "scope": "process_allocation"}
 
 
 def evaluate_local_execution_capability(
@@ -203,7 +265,7 @@ def evaluate_local_execution_capability(
     logical_cores = cpu.get("logical_cores")
     required_cores = requirements["cpu_cores"]
     if required_cores is not None and (
-        not isinstance(logical_cores, int) or logical_cores < required_cores
+        not isinstance(logical_cores, (int, float)) or logical_cores < required_cores
     ):
         blockers.append(
             {

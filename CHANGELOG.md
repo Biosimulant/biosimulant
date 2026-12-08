@@ -13,6 +13,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.0.45] - 2026-12-08
+
+### Added
+
+- Headless server kits with checksum-pinned packages, explicit local-file input
+  bindings and Linux/Slurm launchers.
+- Non-executing preflight, reusable verified environments prepared before jobs,
+  and caller-owned run directories preserving file outputs and local provenance.
+- Resource admission bounded by process affinity, common cgroup limits and Slurm
+  allocations instead of the physical server alone.
+
 ## [0.0.44] - 2026-11-28
 
 ### Added

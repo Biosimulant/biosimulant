@@ -206,6 +206,11 @@ Notes:
 
 See [`docs/packaging.md`](docs/packaging.md) for the full package layout, recommended authoring flow, and CLI examples.
 
+For headless Linux, VM and Slurm execution, use `labs server-kit`, `labs preflight`
+and `labs prepare`, then `labs run --prepared-environment ... --run-dir ...`.
+The [server execution guide](docs/server-execution.md) covers explicit local-file
+bindings, preparation before offline jobs, persistent outputs and scheduler limits.
+
 ## Provisional Runtime Helpers
 
 `biosimulant.runtime` is the provisional public home for package interpretation helpers shared by the open-source CLI and Biosimulant platform executors. It owns entrypoint loading, typed run input coercion, communication-step resolution, and source-neutral lab flattening. Import these helpers from `biosimulant.runtime`; the legacy `biosim.runtime` path remains available for compatibility.

@@ -462,6 +462,25 @@ def _populate_labs_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentP
     capabilities_parser.add_argument("--registry-url", default=None)
     capabilities_parser.add_argument("--json", action="store_true", dest="json_output")
 
+    preflight_parser = subparsers.add_parser("preflight", help="Inspect local inputs, software and allocated resources without running model code")
+    preflight_parser.add_argument("lab", type=Path)
+    preflight_parser.add_argument("--run-input-file", type=Path)
+    preflight_parser.add_argument("--output-dir", type=Path)
+    preflight_parser.add_argument("--prepared-environment", type=Path)
+    preflight_parser.add_argument("--expected-sha256")
+    preflight_parser.add_argument("--json", action="store_true", dest="json_output")
+
+    prepare_parser = subparsers.add_parser("prepare", help="Explicitly prepare a persistent local software environment before scheduled execution")
+    prepare_parser.add_argument("lab", type=Path)
+    prepare_parser.add_argument("--environment", type=Path, required=True)
+    prepare_parser.add_argument("--json", action="store_true", dest="json_output")
+
+    kit_parser = subparsers.add_parser("server-kit", help="Export a pinned package, local input template and Linux/Slurm launchers")
+    kit_parser.add_argument("lab", type=Path)
+    kit_parser.add_argument("--output", type=Path, required=True)
+    kit_parser.add_argument("--expected-sha256")
+    kit_parser.add_argument("--json", action="store_true", dest="json_output")
+
     run_parser = subparsers.add_parser("run", help="Run a local lab source tree, .bsilab, or registry ref")
     run_lab_action = run_parser.add_argument("lab", nargs="?", default=".")
     run_lab_action.completer = _path_completer
@@ -482,6 +501,8 @@ def _populate_labs_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentP
         help="Fail before execution unless declared CPU, memory, and GPU needs fit this host",
     )
     run_parser.add_argument("--results-file", type=Path, default=None)
+    run_parser.add_argument("--run-dir", type=Path, help="New caller-owned run directory preserving outputs, results, report and provenance")
+    run_parser.add_argument("--prepared-environment", type=Path, help="Verified environment produced by labs prepare; performs no dependency installation")
     run_parser.add_argument("--run-bundle", type=Path, default=None, help="Keep an offline run bundle for external import.")
     run_parser.add_argument("--run-source-kind", choices=("workspace_revision", "lab_version"))
     run_parser.add_argument("--run-source-id", help="Exact Biosimulant workspace revision or Lab version ID.")
@@ -675,6 +696,20 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
         return
 
     try:
+        if args.command in {"preflight", "prepare", "server-kit"}:
+            from .server_execution import preflight, prepare_environment
+            if args.command == "preflight":
+                payload = preflight(args.lab, inputs_file=args.run_input_file, output_dir=args.output_dir,
+                                    prepared_environment=args.prepared_environment, expected_sha256=args.expected_sha256)
+            elif args.command == "prepare":
+                payload = prepare_environment(args.lab, args.environment)
+            else:
+                from .server_kit import write_server_kit
+                payload = write_server_kit(args.lab, args.output, expected_sha256=args.expected_sha256)
+            _print_registry_result(payload, json_output=args.json_output)
+            if args.command == "preflight" and not payload["ready"]:
+                raise SystemExit(1)
+            return
         if args.command == "init":
             payload = _init_lab_project(
                 args.path,
@@ -896,6 +931,14 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
                 registry_url=args.registry_url,
                 emit_status=not args.json_output,
             )
+            prepared_python = None
+            if args.prepared_environment:
+                from .server_execution import local_package, verify_environment
+                with local_package(lab_path) as inspected:
+                    prepared_python = verify_environment(inspected, args.prepared_environment)
+            if args.run_dir:
+                from .server_kit import start_run_directory
+                start_run_directory(args, lab_path)
             with _lab_path_with_run_inputs(
                 lab_path,
                 args.run_input_file,
@@ -918,7 +961,14 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
                     if args.unpack_root is not None:
                         run_kwargs["unpack_root"] = args.unpack_root.expanduser().resolve()
                     if source is not None:
+                        if prepared_python is not None:
+                            raise PackageError("Use --run-dir with a prepared environment; external bundles remain a separate export.")
                         result = _run_and_bundle(package_file, args, source, run_kwargs)
+                    elif prepared_python is not None:
+                        from .managed_runtime import run_child_package
+                        result = run_child_package(prepared_python, package_file, install_deps=False,
+                                                   dependency_root=args.dependency_root, unpack_root=args.unpack_root,
+                                                   dependency_logger=_stderr_line_logger)
                     else:
                         result = _run_package_for_cli(package_file, **run_kwargs)
                     if local_capability is not None:
@@ -933,6 +983,9 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
                             json_dumps(result) + "\n",
                             encoding="utf-8",
                         )
+                    if args.run_dir:
+                        from .server_kit import finish_run_directory
+                        finish_run_directory(args, result)
                     _print_run_result(
                         package_file,
                         result,
@@ -983,13 +1036,24 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
                 )
             return
     except CompatibilityError as exc:
+        from .server_kit import finish_run_directory
+        finish_run_directory(args, error=str(exc))
         if args.command == "run" and getattr(args, "results_file", None):
             _write_compatibility_failure_results(args.results_file, exc)
         _print_compatibility_error(exc, json_output=getattr(args, "json_output", False))
         raise SystemExit(2) from exc
     except (PackageError, SetupError) as exc:
+        from .server_kit import finish_run_directory
+        finish_run_directory(args, error=str(exc))
         _print_pack_error(exc, json_output=getattr(args, "json_output", False))
         raise SystemExit(1) from exc
+    except BaseException as exc:
+        from .server_kit import finish_run_directory
+        finish_run_directory(args, error=type(exc).__name__ + ": " + str(exc), cancelled=isinstance(exc, KeyboardInterrupt))
+        raise
+    finally:
+        from .server_kit import restore_run_signals
+        restore_run_signals(args)
 
 
 def _main_packages(argv: list[str], *, prog: str = "biosimulant packages") -> None:
@@ -1512,7 +1576,7 @@ def _lab_path_with_run_inputs(
         raise PackageError(f"Invalid run input file {input_path}: {exc}") from exc
     if not isinstance(run_inputs, dict):
         raise PackageError("Run input file must contain a JSON object")
-    unknown = sorted(set(run_inputs) - {"parameters", "simulation_config"})
+    unknown = sorted(set(run_inputs) - {"parameters", "simulation_config", "local_files"})
     if unknown:
         raise PackageError(
             f"Run input file contains unsupported keys: {', '.join(unknown)}"
@@ -1525,10 +1589,12 @@ def _lab_path_with_run_inputs(
     source = path.expanduser().resolve()
     with tempfile.TemporaryDirectory(prefix="biosim-run-inputs-") as temp_dir:
         temp_root = Path(temp_dir)
+        archive_identity = None
         if source.is_file():
             if source.suffix != ".bsilab":
                 raise PackageError(f"Expected a .bsilab package: {source}")
             unpacked = unpack_package(source, dest=temp_root / "unpacked")
+            archive_identity = _load_structured_file(unpacked / "package.yaml")
             staged = unpacked / "payload"
         elif source.is_dir():
             staged = temp_root / "lab"
@@ -1540,6 +1606,14 @@ def _lab_path_with_run_inputs(
         manifest = _load_structured_file(manifest_path)
         if not isinstance(manifest, dict):
             raise PackageError(f"{manifest_path} must contain a YAML mapping")
+        if archive_identity:
+            # Repackaging an input overlay must retain the selected release's
+            # identity, including archives whose payload omits release fields.
+            manifest["package"] = archive_identity["package"]
+            manifest["version"] = archive_identity["version"]
+        if "local_files" in run_inputs:
+            from .server_execution import normalize_local_files
+            run_inputs, _ = normalize_local_files(manifest, run_inputs, input_path.parent)
         apply_run_overrides(
             manifest,
             parameters=run_inputs.get("parameters"),
