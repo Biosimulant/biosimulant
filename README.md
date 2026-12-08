@@ -471,6 +471,10 @@ MIT. See `LICENSE.txt`.
 
 Almost every scientific Lab should include a useful visualization of computed results.
 Read [the nine-renderer contract and end-to-end authoring guide](docs/visualization.md).
+
+Long-running models can emit stage and work-unit counts with the
+[workflow progress helper](docs/workflow-progress.md). Managed run telemetry
+persists independently of the agent turn that submitted the run.
 Use `visualization_catalog()` to inspect portable v1 examples and declare required views
 in `lab.yaml`; typed outputs remain authoritative.
 

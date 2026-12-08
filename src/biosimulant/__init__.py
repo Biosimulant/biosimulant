@@ -41,6 +41,7 @@ _ALIASED_SUBMODULES = (
     "onnx",
     "pack",
     "package_repo",
+    "progress",
     "runtime",
     "runtime.coercion",
     "runtime.entrypoint",
