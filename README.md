@@ -206,6 +206,11 @@ Notes:
 
 See [`docs/packaging.md`](docs/packaging.md) for the full package layout, recommended authoring flow, and CLI examples.
 
+For headless Linux, VM and Slurm execution, use `labs server-kit`, `labs preflight`
+and `labs prepare`, then `labs run --prepared-environment ... --run-dir ...`.
+The [server execution guide](docs/server-execution.md) covers explicit local-file
+bindings, preparation before offline jobs, persistent outputs and scheduler limits.
+
 ## Provisional Runtime Helpers
 
 `biosimulant.runtime` is the provisional public home for package interpretation helpers shared by the open-source CLI and Biosimulant platform executors. It owns entrypoint loading, typed run input coercion, communication-step resolution, and source-neutral lab flattening. Import these helpers from `biosimulant.runtime`; the legacy `biosim.runtime` path remains available for compatibility.
@@ -466,6 +471,10 @@ MIT. See `LICENSE.txt`.
 
 Almost every scientific Lab should include a useful visualization of computed results.
 Read [the nine-renderer contract and end-to-end authoring guide](docs/visualization.md).
+
+Long-running models can emit stage and work-unit counts with the
+[workflow progress helper](docs/workflow-progress.md). Managed run telemetry
+persists independently of the agent turn that submitted the run.
 Use `visualization_catalog()` to inspect portable v1 examples and declare required views
 in `lab.yaml`; typed outputs remain authoritative.
 

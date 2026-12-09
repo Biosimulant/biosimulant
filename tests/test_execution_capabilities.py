@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from biosim.execution_capabilities import (
     declared_execution_requirements,
     evaluate_local_execution_capability,
@@ -86,3 +90,28 @@ def test_nested_accelerator_and_memory_requirements_are_detected_generically() -
         "cpu_cores": None,
         "memory_mb": 2048,
     }
+
+
+def test_admission_uses_allocation_not_whole_host(monkeypatch):
+    from biosim import execution_capabilities as capabilities
+    monkeypatch.setattr(capabilities.os, "cpu_count", lambda: 64)
+    monkeypatch.setattr(capabilities.os, "sched_getaffinity", lambda _: set(range(16)), raising=False)
+    monkeypatch.setattr(capabilities, "_total_memory_mb", lambda: 128 * 1024)
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "4")
+    monkeypatch.setenv("SLURM_MEM_PER_NODE", "8192")
+    monkeypatch.delenv("SLURM_MEM_PER_CPU", raising=False)
+    def cgroup(path, *args, **kwargs):
+        return {"/sys/fs/cgroup/cpu.max": "150000 100000", "/sys/fs/cgroup/memory.max": str(2048 * 1024**2)}.get(str(path), "max")
+    monkeypatch.setattr(Path, "read_text", cgroup)
+    assert capabilities.allocated_cpu_memory() == {"logical_cores": 1.5, "memory_mb": 2048, "scope": "process_allocation"}
+    report = evaluate_local_execution_capability({"runtime": {"cpu_cores": 2}}, host={**_host(), "cpu": capabilities.allocated_cpu_memory()})
+    assert report["blockers"][0]["code"] == "insufficient_cpu"
+
+
+@pytest.mark.parametrize("visible,expected", [("", []), ("-1", []), ("1", ["allocated"]), ("GPU-uuid", []), ("GPU-allocated", ["allocated"]), ("MIG-unknown", [])])
+def test_cuda_visibility_does_not_claim_unallocated_devices(monkeypatch, visible, expected):
+    from biosim import execution_capabilities as capabilities
+    monkeypatch.setattr(capabilities, "_cuda_devices", lambda: [{"name": "other", "uuid": "GPU-other"}, {"name": "allocated", "uuid": "GPU-allocated"}])
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", visible)
+    cuda = capabilities.detect_host_execution_capabilities()["accelerators"]["cuda"]
+    assert [gpu["name"] for gpu in cuda["devices"]] == expected
