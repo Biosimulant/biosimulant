@@ -1,3 +1,7 @@
+export class LocalLabRequestError extends Error {
+  constructor(message: string, readonly diagnostic: string | null) { super(message); }
+}
+
 import type {
   AgentConnection,
   ApiEnvelope,
@@ -15,10 +19,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       "content-type": "application/json",
       ...(init?.headers ?? {}),
     },
+  }).catch(error => {
+    throw new LocalLabRequestError("We couldn’t connect to the local Lab. Refresh its status before repeating this action.",
+      error instanceof Error ? error.message : null);
   });
-  const payload = (await response.json()) as ApiEnvelope<T>;
+  const payload = (await response.json().catch(error => {
+    throw new LocalLabRequestError("The local Lab sent an unreadable response. Refresh status before repeating this action.",
+      error instanceof Error ? error.message : null);
+  })) as ApiEnvelope<T>;
   if (!response.ok || !payload.ok) {
-    throw new Error(payload.error?.message || `Request failed: ${response.status}`);
+    const diagnostic = payload.error?.message ?? null;
+    const technical = diagnostic && /\b(?:[A-Z][\w.]*(?:Error|Exception)|Traceback|HTTP \d{3})\b/.test(diagnostic);
+    throw new LocalLabRequestError(!technical && diagnostic ? diagnostic
+      : "The local Lab couldn’t finish this request. Check its status before trying again.", diagnostic);
   }
   return payload.data as T;
 }

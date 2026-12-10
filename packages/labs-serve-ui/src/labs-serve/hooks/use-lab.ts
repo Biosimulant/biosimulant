@@ -1,10 +1,11 @@
 import * as React from "react";
-import { serveApi } from "../api";
+import { LocalLabRequestError, serveApi } from "../api";
 import type { LocalLab } from "../types";
 
 export type LabState = {
   lab: LocalLab | null;
   error: string | null;
+  errorDetails: string | null;
   refreshing: boolean;
   refresh: () => Promise<void>;
   setLab: (lab: LocalLab) => void;
@@ -12,6 +13,7 @@ export type LabState = {
 
 export function useLab(): LabState {
   const [lab, setLab] = React.useState<LocalLab | null>(null);
+  const [errorDetails, setErrorDetails] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
 
@@ -21,8 +23,10 @@ export function useLab(): LabState {
       const { lab: next } = await serveApi.lab();
       setLab(next);
       setError(null);
+      setErrorDetails(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(err instanceof Error ? err.message : "The local Lab couldn’t finish this request. Check its status before trying again.");
+      setErrorDetails(err instanceof LocalLabRequestError ? err.diagnostic : null);
     } finally {
       setRefreshing(false);
     }
@@ -50,5 +54,5 @@ export function useLab(): LabState {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
-  return { lab, error, refreshing, refresh, setLab };
+  return { lab, error, errorDetails, refreshing, refresh, setLab };
 }
