@@ -130,7 +130,10 @@ def _infer_shape(value: Any) -> tuple[int, ...]:
 
 def _normalize_array_value(value: Any, dtype: Optional[str]) -> Any:
     if _HAS_NUMPY:
-        return _np.asarray(value, dtype=dtype)
+        # Signal contracts use the portable name "string". NumPy accepts
+        # "str" instead; leave the contract unchanged for port matching and
+        # serialization, and infer Unicode width from the complete value.
+        return _np.asarray(value, dtype="str" if dtype == "string" else dtype)
     if hasattr(value, "tolist"):
         value = value.tolist()
     if isinstance(value, tuple):
@@ -1118,7 +1121,7 @@ class ArraySignal(BioSignal):
                 raise ValueError(f"array signal shape {actual_shape} != declared shape {self.spec.shape}")
             if _HAS_NUMPY and isinstance(self.value, _np.ndarray) and self.spec.dtype is not None and actual_dtype != self.spec.dtype:
                 try:
-                    self.value = self.value.astype(self.spec.dtype)
+                    self.value = self.value.astype("str" if self.spec.dtype == "string" else self.spec.dtype)
                 except TypeError as exc:
                     raise ValueError(
                         f"array signal dtype {actual_dtype!s} != declared dtype {self.spec.dtype}"
