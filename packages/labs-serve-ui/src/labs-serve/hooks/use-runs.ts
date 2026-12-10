@@ -1,5 +1,5 @@
 import * as React from "react";
-import { serveApi, type CreateRunBody } from "../api";
+import { LocalLabRequestError, serveApi, type CreateRunBody } from "../api";
 import type { LocalRun, RunLogEntry, ServeResults } from "../types";
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "pending", "running", "cancelling"]);
@@ -17,6 +17,7 @@ export type RunsState = {
   logs: RunLogEntry[];
   busy: boolean;
   error: string | null;
+  errorDetails: string | null;
   selectRun: (id: string | null) => void;
   refresh: (preferredRunId?: string | null) => Promise<void>;
   startRun: (body?: CreateRunBody) => Promise<LocalRun>;
@@ -30,6 +31,7 @@ export function useRuns(): RunsState {
   const [results, setResults] = React.useState<ServeResults | null>(null);
   const [logs, setLogs] = React.useState<RunLogEntry[]>([]);
   const [busy, setBusy] = React.useState(false);
+  const [errorDetails, setErrorDetails] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
   // Hold the latest selection in a ref so the polling effect doesn't have to re-bind on every change.
@@ -64,8 +66,10 @@ export function useRuns(): RunsState {
         setLogs([]);
       }
       setError(null);
+      setErrorDetails(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(err instanceof Error ? err.message : "The local Lab couldn’t finish this request. Check its status before trying again.");
+      setErrorDetails(err instanceof LocalLabRequestError ? err.diagnostic : null);
     }
   }, []);
 
@@ -94,7 +98,8 @@ export function useRuns(): RunsState {
         await refresh(run.id);
         return run;
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(err instanceof Error ? err.message : "The local Lab couldn’t finish this request. Check its status before trying again.");
+      setErrorDetails(err instanceof LocalLabRequestError ? err.diagnostic : null);
         throw err;
       } finally {
         setBusy(false);
@@ -110,7 +115,8 @@ export function useRuns(): RunsState {
       await serveApi.cancel(activeRun.id);
       await refresh(activeRun.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(err instanceof Error ? err.message : "The local Lab couldn’t finish this request. Check its status before trying again.");
+      setErrorDetails(err instanceof LocalLabRequestError ? err.diagnostic : null);
       throw err;
     } finally {
       setBusy(false);
@@ -126,6 +132,7 @@ export function useRuns(): RunsState {
     logs,
     busy,
     error,
+    errorDetails,
     selectRun: setSelectedRunId,
     refresh,
     startRun,

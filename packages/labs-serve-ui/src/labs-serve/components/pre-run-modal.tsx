@@ -191,7 +191,7 @@ export function PreRunModal({ lab, busy, onCancel, onSubmit }: PreRunModalProps)
     if (changed(duration, runtime.duration)) {
       const num = Number(duration);
       if (!Number.isFinite(num) || num <= 0) {
-        setError("Duration must be a positive number.");
+        setError("Enter a duration greater than 0.");
         return null;
       }
       config.duration = num;
@@ -199,7 +199,7 @@ export function PreRunModal({ lab, busy, onCancel, onSubmit }: PreRunModalProps)
     if (changed(step, runtime.communication_step)) {
       const num = Number(step);
       if (!Number.isFinite(num) || num <= 0) {
-        setError("Communication step must be a positive number.");
+        setError("Enter a communication step greater than 0.");
         return null;
       }
       config.communication_step = num;
@@ -207,7 +207,7 @@ export function PreRunModal({ lab, busy, onCancel, onSubmit }: PreRunModalProps)
     if (changed(settleSteps, runtime.settle_steps)) {
       const num = Number(settleSteps);
       if (!Number.isFinite(num) || !Number.isInteger(num) || num < 0) {
-        setError("Settle steps must be a non-negative integer.");
+        setError("Enter a whole number of settle steps, 0 or more.");
         return null;
       }
       config.settle_steps = num;

@@ -13,6 +13,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Accept `dtype="string"` for array signals during output normalization and
+  wire round trips, preserving Unicode text and the declared signal contract.
+
 ## [0.0.45] - 2026-12-08
 
 ### Added

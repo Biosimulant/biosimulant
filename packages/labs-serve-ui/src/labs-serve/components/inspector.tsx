@@ -199,7 +199,7 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
 function countSavedInitialInputs(lab: LocalLab): number {
   const initial = lab.manifest.runtime?.initial_inputs;
   if (!isObjectRecord(initial)) return 0;
-  return Object.values(initial).reduce((total, raw) => {
+  return Object.values(initial).reduce<number>((total, raw) => {
     if (isObjectRecord(raw)) return total + Object.keys(raw).length;
     return total + 1;
   }, 0);
@@ -220,7 +220,7 @@ function expandWires(wires: WiringEntry[]): Array<{ from: string; to: string }> 
   return out;
 }
 
-function flattenWires(wires: WiringEntry[]): WiringEntry[] {
+function flattenWires(wires: WiringEntry[]): Array<{ from: string; to: string }> {
   return expandWires(wires).map(({ from, to }) => ({ from, to }));
 }
 

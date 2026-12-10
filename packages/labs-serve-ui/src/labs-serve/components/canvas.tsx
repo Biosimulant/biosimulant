@@ -229,7 +229,7 @@ function CanvasInner({ lab, selection, onSelect, onLayoutChange, wireModes, read
   }, [edges, setNodes]);
 
   const handleNodeDragStop = React.useCallback(
-    (_event: React.MouseEvent, node: Node) => {
+    (_event: MouseEvent | TouchEvent, node: Node) => {
       if (!onLayoutChange || readOnly) return;
       // Pull the latest snapshot from state.
       setNodes((current) => {

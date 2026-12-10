@@ -29,6 +29,7 @@ export function App() {
   const [agent, setAgent] = React.useState<AgentConnection | null>(null);
 
   const error = labState.error || runsState.error;
+  const errorDetails = labState.error ? labState.errorDetails : runsState.errorDetails;
 
   // The panel group sets its own direction, so a narrow window gives the
   // canvas room by folding the contents rail away rather than by stacking.
@@ -110,7 +111,10 @@ export function App() {
         theme={theme}
         onThemeChange={setTheme}
       />
-      {error ? <div className="error-strip">{error}</div> : null}
+      {error ? <div className="error-strip" role="alert">{error}
+        <button type="button" onClick={() => void Promise.all([labState.refresh(), runsState.refresh()])}>Refresh status</button>
+        {errorDetails && errorDetails !== error ? <details><summary>Error details</summary><pre>{errorDetails}</pre></details> : null}
+      </div> : null}
       <main className="workbench">
         <PanelGroup orientation="horizontal" id="labs-serve" className="workbench-panels">
           {contentsOpen ? (
