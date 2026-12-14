@@ -6,6 +6,7 @@ import inspect
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Tuple
 
+from ._errors import read_declared_ports, with_port_context
 from .modules import BioModule
 from .signals import SignalSpec, validate_port_spec_direction
 from .world import BioWorld
@@ -26,12 +27,15 @@ def _normalize_declared_ports(specs: Mapping[str, SignalSpec] | None, *, directi
     normalized: dict[str, SignalSpec] = {}
     for port, spec in specs.items():
         if isinstance(spec, Mapping):
-            spec = SignalSpec.from_dict(spec)
+            try:
+                spec = SignalSpec.from_dict(spec)
+            except (TypeError, ValueError) as exc:
+                raise with_port_context(exc, module=module_name, direction=direction, port=str(port))
         if not isinstance(spec, SignalSpec):
             raise TypeError(
                 f"Module '{module_name}' {direction} port '{port}' must declare a SignalSpec, got {type(spec)!r}"
             )
-        validate_port_spec_direction(spec, direction=direction)
+        validate_port_spec_direction(spec, direction=direction, module=module_name, port=str(port))
         normalized[str(port)] = spec
     return normalized
 
@@ -63,7 +67,9 @@ class WiringBuilder:
             src_mod = self.registry.get(src_name)
             if src_mod is None:
                 raise KeyError(f"connect {src_ref}: unknown module name '{src_name}'")
-            declared_out = _normalize_declared_ports(src_mod.outputs(), direction="output", module_name=src_name)
+            declared_out = _normalize_declared_ports(
+                read_declared_ports(src_mod, "output", module_name=src_name), direction="output", module_name=src_name
+            )
             if src_port not in declared_out:
                 raise ValueError(
                     f"connect {src_ref}: module '{src_name}' has no output port '{src_port}'. "
@@ -74,7 +80,9 @@ class WiringBuilder:
                 dst_mod = self.registry.get(dst_name)
                 if dst_mod is None:
                     raise KeyError(f"connect {src_ref} -> {dst_ref}: unknown module '{dst_name}'")
-                declared_in = _normalize_declared_ports(dst_mod.inputs(), direction="input", module_name=dst_name)
+                declared_in = _normalize_declared_ports(
+                    read_declared_ports(dst_mod, "input", module_name=dst_name), direction="input", module_name=dst_name
+                )
                 if dst_port not in declared_in:
                     raise ValueError(
                         f"connect {src_ref} -> {dst_ref}: module '{dst_name}' has no input port '{dst_port}'. "

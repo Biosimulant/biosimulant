@@ -42,7 +42,7 @@ def _legacy_profile_digest(ref: str) -> str | None:
 
 
 from .__about__ import __version__
-from ._errors import PackageError
+from ._errors import PackageError, read_declared_ports, with_port_context
 from .modules import BioModule
 from .signals import SignalSpec
 
@@ -377,17 +377,26 @@ def _bind_port(*, direction: str, name: str, declared: Mapping[str, Any], implem
     return SignalSpec.from_dict(implemented_data)
 
 
+def _code_port_spec(spec: Any, *, direction: str, port: str) -> SignalSpec:
+    if isinstance(spec, SignalSpec):
+        return spec
+    try:
+        return SignalSpec.from_dict(spec)
+    except (TypeError, ValueError) as exc:
+        raise with_port_context(exc, direction=direction, port=str(port))
+
+
 def bind_manifest_ports(module: BioModule, manifest: Mapping[str, Any]) -> tuple[dict[str, SignalSpec], dict[str, SignalSpec]]:
     findings = validate_manifest(manifest)
     blocked = [item for item in findings if item["level"] == "blocked"]
     if blocked:
         raise ValueError("; ".join(f"{item['path']}: {item['message']}" for item in blocked))
-    raw_inputs = module.inputs()
-    raw_outputs = module.outputs()
+    raw_inputs = read_declared_ports(module, "input")
+    raw_outputs = read_declared_ports(module, "output")
     if not isinstance(raw_inputs, Mapping) or not isinstance(raw_outputs, Mapping):
         raise ValueError("The Python module's inputs() and outputs() must each return a dict")
-    code_inputs = {name: spec if isinstance(spec, SignalSpec) else SignalSpec.from_dict(spec) for name, spec in raw_inputs.items()}
-    code_outputs = {name: spec if isinstance(spec, SignalSpec) else SignalSpec.from_dict(spec) for name, spec in raw_outputs.items()}
+    code_inputs = {name: _code_port_spec(spec, direction="input", port=name) for name, spec in raw_inputs.items()}
+    code_outputs = {name: _code_port_spec(spec, direction="output", port=name) for name, spec in raw_outputs.items()}
     manifest_inputs = _ports_by_name(manifest, "inputs")
     manifest_outputs = _ports_by_name(manifest, "outputs")
     for label, declared, implemented in (("input", manifest_inputs, code_inputs), ("output", manifest_outputs, code_outputs)):

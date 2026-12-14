@@ -13,7 +13,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- `SignalSpecError` (a `ValueError`) and `SignalSpecTypeError` (a `TypeError`)
+  carry `module`, `direction`, `port`, `field`, `signal` and `reason`.
+
 ### Fixed
+
+- Signal spec and port declaration errors now name the module, direction, port
+  and offending field, e.g. `Module 'docking' input port 'receptor': array
+  signal specs require a shape (field: shape)`. Errors raised while a module's
+  `inputs()`/`outputs()` builds its specs name the module and direction, and
+  signal value mismatches name the signal and, during a run, the output port.
 
 - Accept `dtype="string"` for array signals during output normalization and
   wire round trips, preserving Unicode text and the declared signal contract.
