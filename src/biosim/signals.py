@@ -10,6 +10,8 @@ import json
 import math
 from typing import Any, Literal, Mapping, Optional
 
+from ._errors import SignalSpecError, SignalSpecTypeError
+
 try:  # pragma: no cover - optional dependency
     import numpy as _np  # type: ignore
 except Exception:  # pragma: no cover - optional dependency
@@ -40,11 +42,11 @@ _NUMERIC_DTYPES = {
 _INPUT_VALUE_TYPES = {"string", "number", "integer", "boolean", "record", "array", "file"}
 
 
-def _ensure_json_serializable(value: Any) -> None:
+def _ensure_json_serializable(value: Any, *, field: Optional[str] = None) -> None:
     try:
         json.dumps(value)
     except TypeError as exc:  # pragma: no cover - json gives enough detail
-        raise TypeError(f"value is not JSON-serializable: {value!r}") from exc
+        raise SignalSpecTypeError(f"value is not JSON-serializable: {value!r}", field=field) from exc
 
 
 def _normalize_dtype(dtype: Optional[str]) -> Optional[str]:
@@ -60,7 +62,7 @@ def _normalize_input_value_type(value: Optional[str]) -> Optional[str]:
     if not normalized:
         return None
     if normalized not in _INPUT_VALUE_TYPES:
-        raise ValueError(f"value_type must be one of {sorted(_INPUT_VALUE_TYPES)}")
+        raise SignalSpecError(f"value_type must be one of {sorted(_INPUT_VALUE_TYPES)}", field="value_type")
     return normalized
 
 
@@ -75,9 +77,9 @@ def _normalize_json_mapping(value: Optional[Mapping[str, Any]], *, field: str) -
     if value is None:
         return None
     if not isinstance(value, Mapping):
-        raise TypeError(f"{field} must be a mapping")
+        raise SignalSpecTypeError(f"{field} must be a mapping", field=field)
     normalized = dict(value)
-    _ensure_json_serializable(normalized)
+    _ensure_json_serializable(normalized, field=field)
     return normalized
 
 
@@ -85,9 +87,9 @@ def _normalize_json_sequence(value: Optional[list[Any] | tuple[Any, ...]], *, fi
     if value is None:
         return None
     if not isinstance(value, (list, tuple)):
-        raise TypeError(f"{field} must be a sequence")
+        raise SignalSpecTypeError(f"{field} must be a sequence", field=field)
     normalized = tuple(value)
-    _ensure_json_serializable(normalized)
+    _ensure_json_serializable(normalized, field=field)
     return normalized
 
 
@@ -212,7 +214,7 @@ class AcceptedSignalProfile:
             object.__setattr__(self, "shape", tuple(shape))
             shape = self.shape
         if shape is not None and any(dim < 0 for dim in shape):
-            raise ValueError("accepted profile shape dimensions must be non-negative")
+            raise SignalSpecError("accepted profile shape dimensions must be non-negative", field="shape")
 
         object.__setattr__(self, "dtype", _normalize_dtype(self.dtype))
 
@@ -226,22 +228,22 @@ class AcceptedSignalProfile:
                 object.__setattr__(self, "accepted_units", None)
             else:
                 if len(set(normalized_units)) != len(normalized_units):
-                    raise ValueError("accepted_units must not contain duplicates")
+                    raise SignalSpecError("accepted_units must not contain duplicates", field="accepted_units")
                 object.__setattr__(self, "accepted_units", normalized_units)
 
         object.__setattr__(self, "format", _normalize_input_format(self.format))
 
         if self.signal_type == "scalar" and self.shape not in (None, ()):
-            raise ValueError("scalar accepted profiles cannot declare an array shape")
+            raise SignalSpecError("scalar accepted profiles cannot declare an array shape", field="shape")
         if self.signal_type == "array" and self.shape is None:
-            raise ValueError("array accepted profiles require a shape")
+            raise SignalSpecError("array accepted profiles require a shape", field="shape")
         if self.signal_type == "record":
             if not self.schema:
-                raise ValueError("record accepted profiles require a schema")
+                raise SignalSpecError("record accepted profiles require a schema", field="schema")
             if self.shape is not None:
-                raise ValueError("record accepted profiles cannot declare shape")
+                raise SignalSpecError("record accepted profiles cannot declare shape", field="shape")
         if self.signal_type == "event" and self.shape is not None:
-            raise ValueError("event accepted profiles cannot declare shape")
+            raise SignalSpecError("event accepted profiles cannot declare shape", field="shape")
         object.__setattr__(self, "contract", _normalize_json_mapping(self.contract, field="contract"))
 
     def to_dict(self) -> dict[str, Any]:
@@ -288,6 +290,22 @@ class AcceptedSignalProfile:
         return True
 
 
+def _coerce_accepted_profiles(entries: Any) -> tuple[Any, ...]:
+    """Build accepted profiles from mappings; errors name the profile index."""
+
+    profiles: list[Any] = []
+    for index, profile in enumerate(entries):
+        if isinstance(profile, Mapping):
+            try:
+                profile = AcceptedSignalProfile.from_dict(profile)
+            except (SignalSpecError, SignalSpecTypeError) as exc:
+                prefix = f"accepted_profiles[{index}]"
+                exc.field = f"{prefix}.{exc.field}" if exc.field else prefix
+                raise
+        profiles.append(profile)
+    return tuple(profiles)
+
+
 @dataclass(frozen=True)
 class SignalSpec:
     """Declared contract for a module port."""
@@ -321,32 +339,25 @@ class SignalSpec:
             object.__setattr__(self, "shape", tuple(shape))
             shape = self.shape
         if shape is not None and any(dim < 0 for dim in shape):
-            raise ValueError("shape dimensions must be non-negative")
+            raise SignalSpecError("shape dimensions must be non-negative", field="shape")
 
         accepted_profiles = self.accepted_profiles
-        if isinstance(accepted_profiles, list):
-            normalized_profiles = tuple(
-                AcceptedSignalProfile.from_dict(profile) if isinstance(profile, Mapping) else profile
-                for profile in accepted_profiles
-            )
-            object.__setattr__(self, "accepted_profiles", normalized_profiles)
-            accepted_profiles = self.accepted_profiles
         if accepted_profiles is not None:
             if not accepted_profiles:
                 object.__setattr__(self, "accepted_profiles", None)
             else:
-                normalized_profiles = tuple(
-                    AcceptedSignalProfile.from_dict(profile) if isinstance(profile, Mapping) else profile
-                    for profile in accepted_profiles
-                )
+                normalized_profiles = _coerce_accepted_profiles(accepted_profiles)
                 if not all(isinstance(profile, AcceptedSignalProfile) for profile in normalized_profiles):
-                    raise TypeError("accepted_profiles must contain AcceptedSignalProfile entries")
+                    raise SignalSpecTypeError(
+                        "accepted_profiles must contain AcceptedSignalProfile entries",
+                        field="accepted_profiles",
+                    )
                 object.__setattr__(self, "accepted_profiles", normalized_profiles)
 
         if self.emitted_unit is not None:
             clean_emitted_unit = str(self.emitted_unit).strip()
             if not clean_emitted_unit:
-                raise ValueError("emitted_unit must not be empty")
+                raise SignalSpecError("emitted_unit must not be empty", field="emitted_unit")
             object.__setattr__(self, "emitted_unit", clean_emitted_unit)
 
         accepted_units = self.accepted_units
@@ -359,7 +370,7 @@ class SignalSpec:
                 object.__setattr__(self, "accepted_units", None)
             else:
                 if len(set(normalized_units)) != len(normalized_units):
-                    raise ValueError("accepted_units must not contain duplicates")
+                    raise SignalSpecError("accepted_units must not contain duplicates", field="accepted_units")
                 object.__setattr__(self, "accepted_units", normalized_units)
 
         object.__setattr__(self, "dtype", _normalize_dtype(self.dtype))
@@ -367,39 +378,42 @@ class SignalSpec:
         object.__setattr__(self, "format", _normalize_input_format(self.format))
 
         if self.max_age is not None and self.max_age < 0:
-            raise ValueError("max_age must be non-negative")
+            raise SignalSpecError("max_age must be non-negative", field="max_age")
 
         if self.signal_type == "event":
             if self.kind != "event":
-                raise ValueError("event signal specs must declare kind='event'")
+                raise SignalSpecError("event signal specs must declare kind='event'", field="kind")
             if self.interpolation != "none":
-                raise ValueError("event signal specs must declare interpolation='none'")
+                raise SignalSpecError("event signal specs must declare interpolation='none'", field="interpolation")
         elif self.kind != "state":
-            raise ValueError("non-event signal specs must declare kind='state'")
+            raise SignalSpecError("non-event signal specs must declare kind='state'", field="kind")
 
         if self.signal_type == "scalar" and self.shape not in (None, ()):
-            raise ValueError("scalar signal specs cannot declare an array shape")
+            raise SignalSpecError("scalar signal specs cannot declare an array shape", field="shape")
 
         if self.signal_type == "array" and self.shape is None:
-            raise ValueError("array signal specs require a shape")
+            raise SignalSpecError("array signal specs require a shape", field="shape")
 
         if self.signal_type == "record":
             if not self.schema:
-                raise ValueError("record signal specs require a schema")
+                raise SignalSpecError("record signal specs require a schema", field="schema")
             if self.shape is not None:
-                raise ValueError("record signal specs cannot declare shape")
+                raise SignalSpecError("record signal specs cannot declare shape", field="shape")
 
         if self.signal_type == "event" and self.shape is not None:
-            raise ValueError("event signal specs cannot declare shape")
+            raise SignalSpecError("event signal specs cannot declare shape", field="shape")
 
         if self.interpolation == "linear":
             if self.signal_type not in {"scalar", "array"}:
-                raise ValueError("linear interpolation is only valid for numeric scalar or array signals")
+                raise SignalSpecError(
+                    "linear interpolation is only valid for numeric scalar or array signals",
+                    field="interpolation",
+                )
             if self.dtype not in _NUMERIC_DTYPES:
-                raise ValueError("linear interpolation requires a numeric dtype")
+                raise SignalSpecError("linear interpolation requires a numeric dtype", field="dtype")
 
         if self.default is not None:
-            _ensure_json_serializable(self.default)
+            _ensure_json_serializable(self.default, field="default")
         object.__setattr__(self, "examples", _normalize_json_sequence(self.examples, field="examples"))
         object.__setattr__(
             self,
@@ -649,6 +663,10 @@ class SignalSpec:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "SignalSpec":
+        if not isinstance(data, Mapping):
+            raise SignalSpecTypeError(f"a SignalSpec must be a mapping, got {type(data).__name__}")
+        if data.get("signal_type") is None:
+            raise SignalSpecError("signal specs require a signal_type", field="signal_type")
         return cls(
             signal_type=data["signal_type"],
             kind=data.get("kind", "state"),
@@ -656,9 +674,7 @@ class SignalSpec:
             shape=tuple(data["shape"]) if data.get("shape") is not None else None,
             emitted_unit=data.get("emitted_unit"),
             accepted_units=tuple(data["accepted_units"]) if data.get("accepted_units") is not None else None,
-            accepted_profiles=tuple(
-                AcceptedSignalProfile.from_dict(profile) for profile in data["accepted_profiles"]
-            ) if data.get("accepted_profiles") is not None else None,
+            accepted_profiles=tuple(data["accepted_profiles"]) if data.get("accepted_profiles") is not None else None,
             interpolation=data.get("interpolation", "zoh"),
             max_age=data.get("max_age"),
             stale_policy=data.get("stale_policy", "warn"),
@@ -677,22 +693,37 @@ class SignalSpec:
         )
 
 
-def validate_port_spec_direction(spec: SignalSpec, *, direction: str) -> None:
+def validate_port_spec_direction(
+    spec: SignalSpec,
+    *,
+    direction: str,
+    module: Optional[str] = None,
+    port: Optional[str] = None,
+) -> None:
+    """Check that ``spec`` only sets fields valid for an input or output port.
+
+    ``module`` and ``port``, when given, are included in the error.
+    """
+
+    def error(reason: str, field: str) -> SignalSpecError:
+        return SignalSpecError(reason, module=module, direction=direction, port=port, field=field)
+
     if direction == "input":
         if spec.emitted_unit is not None:
-            raise ValueError("input SignalSpec declarations cannot set emitted_unit")
+            raise error("input SignalSpec declarations cannot set emitted_unit", "emitted_unit")
         if spec.accepted_units is not None and spec.accepted_profiles is not None:
-            raise ValueError(
-                "input SignalSpec declarations must use accepted_units or accepted_profiles, not both"
+            raise error(
+                "input SignalSpec declarations must use accepted_units or accepted_profiles, not both",
+                "accepted_profiles",
             )
         return
     if direction == "output":
         if spec.accepted_units is not None:
-            raise ValueError("output SignalSpec declarations cannot set accepted_units")
+            raise error("output SignalSpec declarations cannot set accepted_units", "accepted_units")
         if spec.accepted_profiles is not None:
-            raise ValueError("output SignalSpec declarations cannot set accepted_profiles")
+            raise error("output SignalSpec declarations cannot set accepted_profiles", "accepted_profiles")
         return
-    raise ValueError(f"unknown signal direction: {direction!r}")
+    raise SignalSpecError(f"unknown signal direction: {direction!r}", module=module, port=port)
 
 
 def validate_connection_specs(
@@ -892,8 +923,10 @@ class BioSignal:
         if isinstance(spec, Mapping):
             spec = SignalSpec.from_dict(spec)
         if spec.signal_type != self.signal_type:
-            raise ValueError(
-                f"{self.__class__.__name__} requires signal_type='{self.signal_type}', got '{spec.signal_type}'"
+            raise SignalSpecError(
+                f"{self.__class__.__name__} requires signal_type='{self.signal_type}', got '{spec.signal_type}'",
+                signal=self.name,
+                field="signal_type",
             )
         return spec
 
@@ -931,7 +964,7 @@ class BioSignal:
             if _HAS_NUMPY:
                 disallowed = disallowed + (_np.ndarray,)
             if isinstance(self.value, disallowed):
-                raise TypeError("scalar signals require a scalar JSON value")
+                raise SignalSpecTypeError("scalar signals require a scalar JSON value", signal=self.name)
             _ensure_json_serializable(self.value)
             return
 
@@ -940,23 +973,29 @@ class BioSignal:
                 actual_shape = tuple(self.value.shape)
             else:
                 if not isinstance(self.value, list):
-                    raise TypeError("array signals require list/tuple/ndarray-like values")
+                    raise SignalSpecTypeError("array signals require list/tuple/ndarray-like values", signal=self.name)
                 _ensure_json_serializable(self.value)
                 actual_shape = _infer_shape(self.value)
             if self.spec is not None and self.spec.shape is not None and actual_shape != tuple(self.spec.shape):
-                raise ValueError(f"array signal shape {actual_shape} != declared shape {self.spec.shape}")
+                raise SignalSpecError(
+                    f"array signal shape {actual_shape} != declared shape {self.spec.shape}",
+                    signal=self.name,
+                    field="shape",
+                )
             return
 
         if self.signal_type == "record":
             if not isinstance(self.value, dict):
-                raise TypeError("record signals require a mapping value")
+                raise SignalSpecTypeError("record signals require a mapping value", signal=self.name)
             _ensure_json_serializable(self.value)
             if self.spec is not None and self.spec.schema is not None:
                 expected_keys = set(self.spec.schema.keys())
                 actual_keys = set(self.value.keys())
                 if actual_keys != expected_keys:
-                    raise ValueError(
-                        f"record signal keys {sorted(actual_keys)} != declared schema keys {sorted(expected_keys)}"
+                    raise SignalSpecError(
+                        f"record signal keys {sorted(actual_keys)} != declared schema keys {sorted(expected_keys)}",
+                        signal=self.name,
+                        field="schema",
                     )
             return
 
@@ -964,12 +1003,14 @@ class BioSignal:
             _ensure_json_serializable(self.value)
             if self.spec is not None and self.spec.schema is not None:
                 if not isinstance(self.value, dict):
-                    raise TypeError("schema-bound event signals require a mapping payload")
+                    raise SignalSpecTypeError("schema-bound event signals require a mapping payload", signal=self.name)
                 expected_keys = set(self.spec.schema.keys())
                 actual_keys = set(self.value.keys())
                 if actual_keys != expected_keys:
-                    raise ValueError(
-                        f"event signal keys {sorted(actual_keys)} != declared schema keys {sorted(expected_keys)}"
+                    raise SignalSpecError(
+                        f"event signal keys {sorted(actual_keys)} != declared schema keys {sorted(expected_keys)}",
+                        signal=self.name,
+                        field="schema",
                     )
             return
 
@@ -1051,7 +1092,7 @@ class ScalarSignal(BioSignal):
         if _HAS_NUMPY:
             disallowed = disallowed + (_np.ndarray,)
         if isinstance(self.value, disallowed):
-            raise TypeError("scalar signals require a scalar JSON value")
+            raise SignalSpecTypeError("scalar signals require a scalar JSON value", signal=self.name)
         _ensure_json_serializable(self.value)
 
     def _clone(self, *, spec: Optional[SignalSpec] = None, name: Optional[str] = None) -> "ScalarSignal":
@@ -1112,19 +1153,25 @@ class ArraySignal(BioSignal):
             actual_dtype = str(self.value.dtype)
         else:
             if not isinstance(self.value, list):
-                raise TypeError("array signals require list/tuple/ndarray-like values")
+                raise SignalSpecTypeError("array signals require list/tuple/ndarray-like values", signal=self.name)
             _ensure_json_serializable(self.value)
             actual_shape = _infer_shape(self.value)
             actual_dtype = self.spec.dtype if self.spec is not None else None
         if self.spec is not None:
             if self.spec.shape is not None and actual_shape != tuple(self.spec.shape):
-                raise ValueError(f"array signal shape {actual_shape} != declared shape {self.spec.shape}")
+                raise SignalSpecError(
+                    f"array signal shape {actual_shape} != declared shape {self.spec.shape}",
+                    signal=self.name,
+                    field="shape",
+                )
             if _HAS_NUMPY and isinstance(self.value, _np.ndarray) and self.spec.dtype is not None and actual_dtype != self.spec.dtype:
                 try:
                     self.value = self.value.astype("str" if self.spec.dtype == "string" else self.spec.dtype)
                 except TypeError as exc:
-                    raise ValueError(
-                        f"array signal dtype {actual_dtype!s} != declared dtype {self.spec.dtype}"
+                    raise SignalSpecError(
+                        f"array signal dtype {actual_dtype!s} != declared dtype {self.spec.dtype}",
+                        signal=self.name,
+                        field="dtype",
                     ) from exc
 
     def _clone(self, *, spec: Optional[SignalSpec] = None, name: Optional[str] = None) -> "ArraySignal":
@@ -1165,14 +1212,16 @@ class RecordSignal(BioSignal):
 
     def _validate_value(self) -> None:
         if not isinstance(self.value, dict):
-            raise TypeError("record signals require a mapping value")
+            raise SignalSpecTypeError("record signals require a mapping value", signal=self.name)
         _ensure_json_serializable(self.value)
         if self.spec is not None and self.spec.schema is not None:
             expected_keys = set(self.spec.schema.keys())
             actual_keys = set(self.value.keys())
             if actual_keys != expected_keys:
-                raise ValueError(
-                    f"record signal keys {sorted(actual_keys)} != declared schema keys {sorted(expected_keys)}"
+                raise SignalSpecError(
+                    f"record signal keys {sorted(actual_keys)} != declared schema keys {sorted(expected_keys)}",
+                    signal=self.name,
+                    field="schema",
                 )
 
     def _clone(self, *, spec: Optional[SignalSpec] = None, name: Optional[str] = None) -> "RecordSignal":
@@ -1205,12 +1254,14 @@ class EventSignal(BioSignal):
         _ensure_json_serializable(self.value)
         if self.spec is not None and self.spec.schema is not None:
             if not isinstance(self.value, dict):
-                raise TypeError("schema-bound event signals require a mapping payload")
+                raise SignalSpecTypeError("schema-bound event signals require a mapping payload", signal=self.name)
             expected_keys = set(self.spec.schema.keys())
             actual_keys = set(self.value.keys())
             if actual_keys != expected_keys:
-                raise ValueError(
-                    f"event signal keys {sorted(actual_keys)} != declared schema keys {sorted(expected_keys)}"
+                raise SignalSpecError(
+                    f"event signal keys {sorted(actual_keys)} != declared schema keys {sorted(expected_keys)}",
+                    signal=self.name,
+                    field="schema",
                 )
 
     def _clone(self, *, spec: Optional[SignalSpec] = None, name: Optional[str] = None) -> "EventSignal":

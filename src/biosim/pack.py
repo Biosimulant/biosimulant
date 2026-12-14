@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from ._errors import PackageError
+from ._errors import PackageError, read_declared_ports
 from .execution import (
     bind_manifest_execution_policy,
     declared_execution_policy,
@@ -1396,7 +1396,7 @@ def _declared_input_specs(module: BioModule) -> Mapping[str, Any]:
     manifest_inputs = getattr(module, "_biosimulant_manifest_input_specs", None)
     if isinstance(manifest_inputs, Mapping):
         return manifest_inputs
-    declared = module.inputs()
+    declared = read_declared_ports(module, "input", module_name=getattr(module, "_world_name", None))
     return declared if isinstance(declared, dict) else {}
 
 

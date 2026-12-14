@@ -7,6 +7,7 @@ import importlib
 from types import ModuleType
 
 from .__about__ import __version__
+from ._errors import SignalSpecError, SignalSpecTypeError
 from .execution_outcome import ExecutionOutcome
 from .world import BioWorld, WorldEvent
 from .modules import (
@@ -103,6 +104,8 @@ __all__ = [
     "EventSignal",
     "InputValueType",
     "SignalSpec",
+    "SignalSpecError",
+    "SignalSpecTypeError",
     "SignalEnvelope",
     "unwrap_payload",
     "coerce_float",

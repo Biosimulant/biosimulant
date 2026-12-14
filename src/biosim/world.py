@@ -9,6 +9,7 @@ import threading
 import warnings
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
+from ._errors import read_declared_ports, with_port_context
 from .compatibility import CompatibilityRecorder, check_compatibility, enforce_result
 from .execution import (
     execution_phase_findings,
@@ -153,12 +154,12 @@ class BioWorld:
         manifest_inputs = getattr(module, "_biosimulant_manifest_input_specs", None)
         manifest_outputs = getattr(module, "_biosimulant_manifest_output_specs", None)
         input_specs = self._normalize_port_specs(
-            module.inputs() if manifest_inputs is None else manifest_inputs,
+            read_declared_ports(module, "input", module_name=name) if manifest_inputs is None else manifest_inputs,
             direction="input",
             module_name=name,
         )
         output_specs = self._normalize_port_specs(
-            module.outputs() if manifest_outputs is None else manifest_outputs,
+            read_declared_ports(module, "output", module_name=name) if manifest_outputs is None else manifest_outputs,
             direction="output",
             module_name=name,
         )
@@ -283,12 +284,15 @@ class BioWorld:
             if not isinstance(port, str) or not port:
                 raise TypeError(f"Module '{module_name}' {direction} port names must be non-empty strings")
             if isinstance(spec, Mapping):
-                spec = SignalSpec.from_dict(spec)
+                try:
+                    spec = SignalSpec.from_dict(spec)
+                except (TypeError, ValueError) as exc:
+                    raise with_port_context(exc, module=module_name, direction=direction, port=port)
             if not isinstance(spec, SignalSpec):
                 raise TypeError(
                     f"Module '{module_name}' {direction} port '{port}' must declare a SignalSpec, got {type(spec)!r}"
                 )
-            validate_port_spec_direction(spec, direction=direction)
+            validate_port_spec_direction(spec, direction=direction, module=module_name, port=port)
             normalized[port] = spec
         return normalized
 
@@ -363,7 +367,10 @@ class BioWorld:
             if isinstance(compatibility_envelope, SignalEnvelope):
                 compatibility_envelope.validate_contract(declared[port].contract)
             self._check_output_value(module_name, port, declared[port], signal.value)
-            bound = signal.with_spec(declared[port]) if signal.spec is None else signal.with_spec(declared[port])
+            try:
+                bound = signal.with_spec(declared[port])
+            except (TypeError, ValueError) as exc:
+                raise with_port_context(exc, module=module_name, direction="output", port=port)
             if bound.source != module_name:
                 previous = bound
                 bound = previous.__class__(
@@ -409,13 +416,16 @@ class BioWorld:
             else:
                 payload = value.value if isinstance(value, BioSignal) else value
             self._check_output_value(module_name, port, declared[port], payload)
-            signal = make_signal(
-                declared[port],
-                source=module_name,
-                name=port,
-                value=payload,
-                emitted_at=float(emitted_at),
-            )
+            try:
+                signal = make_signal(
+                    declared[port],
+                    source=module_name,
+                    name=port,
+                    value=payload,
+                    emitted_at=float(emitted_at),
+                )
+            except (TypeError, ValueError) as exc:
+                raise with_port_context(exc, module=module_name, direction="output", port=port)
             if compatibility_envelope is not None:
                 signal.compatibility_envelope = compatibility_envelope
             normalized[port] = signal
