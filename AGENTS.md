@@ -1,9 +1,6 @@
 # Repository Guidelines
 
-## Shared Context
-- This repo is the core `biosim` Python library used by the platform.
-- The `biosim-platform` monorepo vendors this library in `biosim-platform/B-Simulant/` (git subtree). If you change public APIs here, plan to sync those changes into the platform repo.
-- The `biosimulant-landing-page` repo is a separate marketing site and does not depend on this code.
+This repository is the open-source `biosim` Python library, published on PyPI as `biosimulant`.
 
 ## Project Structure & Module Organization
 - Source code: `src/biosim/`
@@ -27,7 +24,7 @@ Tip: Import the library as `import biosim`.
 - Use type hints throughout (public APIs and examples).
 - Naming: modules/functions `snake_case`, classes/enums `PascalCase` (e.g., `BioWorldEvent`).
 - Keep public API minimal and explicit via `__all__` in `biosim`.
-- Formatting/linting: basic pre-commit hooks (trailing whitespace, EOF, YAML checks).
+- Formatting/linting/tests: pre-commit runs trailing-whitespace, end-of-file, YAML and large-file checks, `detect-secrets` (against `.secrets.baseline`), and the test suite with an 82% coverage minimum (`scripts/precommit_biosim_tests.sh`).
 
 ## Testing Guidelines
 - Framework: pytest with optional coverage via `pytest-cov`.
@@ -52,10 +49,10 @@ Tip: Import the library as `import biosim`.
 
 ### Labs Serve UI (Dev Notes)
 - Local lab UI lives behind `biosimulant labs serve` and is served by `biosim.labs_serve`.
-- Frontend source is private React/Vite under `packages/labs-serve-ui`; built assets ship inside the Python wheel.
+- Frontend source is a React/Vite app under `packages/labs-serve-ui` (not published to npm); built assets ship inside the Python wheel.
 - The SPA uses `/api/lab`, `/api/runs`, `/api/runs/{id}`, `/api/runs/{id}/results`, and mutation endpoints for local manifest/layout edits.
 - VisualSpec JSON contract drives rendering (timeseries, bar, table, image, graph, structure3d, JSON fallback).
 
 ## Runtime setup contract
 
-`runtime_setup_contract.py` owns the portable `runtime.setup` contract. Keep setup before Lab dependencies and model imports, outside BioWorld. Validation/preview never executes setup. Changes require real subprocess/cancellation tests and regeneration of backend copies using `scripts/sync_runtime_setup.py`; never hand-edit generated contracts.
+`src/biosim/runtime_setup_contract.py` owns the portable `runtime.setup` contract. Keep setup before Lab dependencies and model imports, outside BioWorld. Validation/preview never executes setup. Changes require real subprocess/cancellation tests. This file is the source of truth for the contract: projects that embed it generate their copies from here, so never hand-edit a generated copy.
