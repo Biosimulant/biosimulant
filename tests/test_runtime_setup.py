@@ -9,7 +9,14 @@ import pytest
 import yaml
 
 from biosim import runtime_setup as runner
-from biosim.runtime_setup_contract import SetupError, parse_setup, setup_plan
+from biosim.runtime_setup_contract import (
+    SetupError,
+    context_files,
+    include_source,
+    lab_directories,
+    parse_setup,
+    setup_plan,
+)
 
 
 def files(command=None, **options):
@@ -95,6 +102,57 @@ def test_identity_binds_helpers_but_not_run_overrides_or_saved_lock():
     source["environment.lock"] = "new generated lock"
     source[".env"] = "secret"
     assert plan(source) == original
+
+
+def _lab_with_child_and_engine_lock():
+    source = files(["python", "scripts/prepare_engines.py"])
+    lab = yaml.safe_load(source["lab.yaml"])
+    lab["children"] = [{"path": "child", "alias": "child"}]
+    source["lab.yaml"] = yaml.safe_dump(lab).encode()
+    source["child/lab.yaml"] = yaml.safe_dump({"models": []}).encode()
+    source["scripts/prepare_engines.py"] = b"print('engines')"
+    source["engines/bioemu/environment.lock"] = b"bioemu==1.0"
+    source["environment.lock"] = b"root generated lock"
+    source["child/environment.lock"] = b"child generated lock"
+    return source
+
+
+def test_only_generated_lock_beside_a_lab_manifest_leaves_context():
+    source = _lab_with_child_and_engine_lock()
+    selected = context_files(source)
+    assert selected["engines/bioemu/environment.lock"] == b"bioemu==1.0"
+    assert "environment.lock" not in selected
+    assert "child/environment.lock" not in selected
+    original = plan(source)
+    source["environment.lock"] = b"regenerated root lock"
+    source["child/environment.lock"] = b"regenerated child lock"
+    assert plan(source) == original
+    source["engines/bioemu/environment.lock"] = b"bioemu==2.0"
+    assert plan(source)["setup_sha256"] != original["setup_sha256"]
+
+
+def test_lab_yml_marks_a_generated_lock_and_root_is_always_a_lab():
+    assert not include_source("environment.lock")
+    assert include_source("engines/x/environment.lock")
+    assert not include_source(
+        "child/environment.lock", lab_directories(["child/lab.yml"])
+    )
+    assert include_source(
+        "engines/x/environment.lock", lab_directories(["child/lab.yml"])
+    )
+
+
+def test_directory_context_keeps_nested_engine_locks(tmp_path):
+    for name, content in _lab_with_child_and_engine_lock().items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(content)
+    collected = runner.source_files(tmp_path)
+    assert "engines/bioemu/environment.lock" in collected
+    assert "environment.lock" not in collected
+    assert "child/environment.lock" not in collected
+    assert runner.plan_for_directory(tmp_path) == plan(
+        _lab_with_child_and_engine_lock()
+    )
 
 
 def test_child_setups_are_dependency_first_and_shared_path_once():
