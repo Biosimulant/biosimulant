@@ -450,6 +450,18 @@ def _populate_labs_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentP
     validate_parser.add_argument("lab", type=Path, nargs="?", default=Path("."))
     validate_parser.add_argument("--json", action="store_true", dest="json_output")
 
+    app_parser = subparsers.add_parser("app", help="Validate and test the apps in a lab's apps/ folder")
+    app_subparsers = app_parser.add_subparsers(dest="app_command", required=True)
+    app_validate_parser = app_subparsers.add_parser("validate", help="Check every apps/<app>/app.yaml against lab.yaml")
+    app_validate_parser.add_argument("lab", type=Path, nargs="?", default=Path("."))
+    app_validate_parser.add_argument("--json", action="store_true", dest="json_output")
+    app_test_parser = app_subparsers.add_parser("test", help="Run one worked example and check the outputs the app shows")
+    app_test_parser.add_argument("lab", type=Path, nargs="?", default=Path("."))
+    app_test_parser.add_argument("--app", dest="app_slug", default=None)
+    app_test_parser.add_argument("--example", type=int, default=1, help="Example number, starting at 1")
+    app_test_parser.add_argument("--no-install-deps", action="store_true")
+    app_test_parser.add_argument("--json", action="store_true", dest="json_output")
+
     capabilities_parser = subparsers.add_parser(
         "capabilities", help="Check whether this host can run a lab locally"
     )
@@ -889,6 +901,29 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
                 workspace_inspect_owned(args.lab, root=args.root),
                 json_output=args.json_output,
             )
+            return
+        if args.command == "app":
+            from .app_cli import AppCommandError, print_test, print_validation, test_local_app, validate_local_apps
+
+            try:
+                if args.app_command == "validate":
+                    payload = validate_local_apps(args.lab)
+                    print_validation(payload, json_output=args.json_output)
+                    if not payload["valid"]:
+                        raise SystemExit(1)
+                    return
+
+                def run_example(lab_root: Path, input_file: Path) -> dict[str, Any]:
+                    with _lab_path_with_run_inputs(lab_root, input_file) as runnable:
+                        with _package_file_for_lab(runnable) as package_file:
+                            return _run_package_for_cli(package_file, install_deps=not args.no_install_deps)
+
+                payload = test_local_app(args.lab, slug=args.app_slug, example=args.example, run=run_example)
+            except AppCommandError as exc:
+                raise PackageError(str(exc)) from exc
+            print_test(payload, json_output=args.json_output)
+            if not payload.get("tested") or not payload.get("passed"):
+                raise SystemExit(1)
             return
         if args.command == "validate":
             result = _validate_local_lab(args.lab)
