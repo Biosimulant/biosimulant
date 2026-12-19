@@ -21,6 +21,7 @@ from typing import Any
 
 if __package__:
     from .runtime_setup_contract import (
+        LAB_MANIFESTS,
         SetupError,
         include_source,
         setup_plan,
@@ -29,6 +30,7 @@ if __package__:
     )
 else:  # Exact generated copy beside the hosted environment builder.
     from runtime_setup_contract import (
+        LAB_MANIFESTS,
         SetupError,
         include_source,
         setup_plan,
@@ -39,13 +41,21 @@ else:  # Exact generated copy beside the hosted environment builder.
 PREPARED_ENV = "BIOSIM_SETUP_RECORD"
 
 
+def _labs_here(root: Path, base: Path, names: list[str]) -> frozenset[str]:
+    """Lab directories that decide which ``environment.lock`` under ``base`` is generated."""
+    if base == root or not any(name in LAB_MANIFESTS for name in names):
+        return frozenset({""})
+    return frozenset({"", base.relative_to(root).as_posix()})
+
+
 def source_files(root: Path) -> dict[str, bytes]:
     files, size = {}, 0
     for directory, dirs, names in os.walk(root, followlinks=False):
         base = Path(directory)
+        labs = _labs_here(root, base, names)
         for name in dirs:
             if (base / name).is_symlink() and include_source(
-                (base / name).relative_to(root).as_posix()
+                (base / name).relative_to(root).as_posix(), labs
             ):
                 raise SetupError(
                     "runtime_setup_context_invalid",
@@ -54,13 +64,13 @@ def source_files(root: Path) -> dict[str, bytes]:
         dirs[:] = sorted(
             name
             for name in dirs
-            if include_source((base / name).relative_to(root).as_posix())
+            if include_source((base / name).relative_to(root).as_posix(), labs)
             and not (base / name).is_symlink()
         )
         for name in sorted(names):
             path = base / name
             relative = path.relative_to(root).as_posix()
-            if not include_source(relative):
+            if not include_source(relative, labs):
                 continue
             if path.is_symlink():
                 raise SetupError(
@@ -84,14 +94,15 @@ def plan_for_directory(root: Path) -> dict[str, Any] | None:
     manifests = {}
     for directory, dirs, names in os.walk(root, followlinks=False):
         base = Path(directory)
+        labs = _labs_here(root, base, names)
         dirs[:] = [
             name
             for name in dirs
-            if include_source((base / name).relative_to(root).as_posix())
+            if include_source((base / name).relative_to(root).as_posix(), labs)
             and not (base / name).is_symlink()
         ]
         for name in names:
-            if name in ("lab.yaml", "lab.yml"):
+            if name in LAB_MANIFESTS:
                 path = base / name
                 manifests[path.relative_to(root).as_posix()] = path.read_bytes()
     if not any(

@@ -10,10 +10,12 @@ import hashlib
 import json
 import posixpath
 from copy import deepcopy
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 from typing import Any
 
 SETUP_VERSION = 1
+LAB_MANIFESTS = ("lab.yaml", "lab.yml")
+ROOT_LAB = frozenset({""})
 DEFAULT_TIMEOUT_SECONDS = 900
 MAX_TIMEOUT_SECONDS = 3600
 MAX_CONTEXT_BYTES = 32 * 1024 * 1024
@@ -111,11 +113,30 @@ def source_path(path: str) -> str:
     return posixpath.normpath(path)
 
 
-def include_source(path: str) -> bool:
+def lab_directories(paths: Iterable[str]) -> frozenset[str]:
+    """Directories holding a Lab manifest; the context root is always a Lab."""
+    return frozenset(
+        {""}
+        | {
+            posixpath.dirname(path)
+            for path in paths
+            if posixpath.basename(path) in LAB_MANIFESTS
+        }
+    )
+
+
+def include_source(path: str, labs: Container[str] = ROOT_LAB) -> bool:
+    """Whether a context-relative path belongs to the setup source context.
+
+    ``labs`` holds the directories that contain a Lab manifest. Only the
+    ``environment.lock`` beside a manifest is the platform-generated lock;
+    other lock files with that name (``engines/x/environment.lock``) are
+    ordinary Lab source.
+    """
     parts = path.split("/")
     return (
         not any(part in _IGNORED for part in parts)
-        and parts[-1] != "environment.lock"
+        and not (parts[-1] == "environment.lock" and posixpath.dirname(path) in labs)
         and not parts[-1].startswith(".env")
         and not parts[-1].endswith((".pyc", ".pyo"))
     )
@@ -124,6 +145,7 @@ def include_source(path: str) -> bool:
 def context_files(files: Mapping[str, bytes | str]) -> dict[str, bytes]:
     selected = {}
     size = 0
+    labs = lab_directories(source_path(name) for name in files)
     for name, content in sorted(files.items()):
         path = source_path(name)
         if path == "." or path in selected:
@@ -131,7 +153,7 @@ def context_files(files: Mapping[str, bytes | str]) -> dict[str, bytes]:
                 "runtime_setup_context_invalid",
                 "Setup context has a duplicate or invalid source path.",
             )
-        if not include_source(path):
+        if not include_source(path, labs):
             continue
         raw = content.encode() if isinstance(content, str) else content
         size += len(raw)

@@ -62,7 +62,9 @@ share one compatible Python environment.
 The source context includes the complete Lab source (up to 32 MiB/5000 files),
 not just the directly named script. Helpers therefore invalidate preparation.
 Operational state, caches, `.env*`, generated `environment.lock`, and bytecode
-are excluded. Per-run runtime settings and instance parameter overrides do not
+are excluded. Only an `environment.lock` beside a `lab.yaml`/`lab.yml` (the root
+Lab or an embedded child Lab) is treated as generated; lock files elsewhere, such
+as `engines/<name>/environment.lock` read by a setup script, are Lab source. Per-run runtime settings and instance parameter overrides do not
 change software identity. Source symlinks are not allowed in setup context.
 Write generated assets outside the source context so setup cannot invalidate
 its own preparation. No background process may outlive setup.

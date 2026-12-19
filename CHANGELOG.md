@@ -26,6 +26,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `inputs()`/`outputs()` builds its specs name the module and direction, and
   signal value mismatches name the signal and, during a run, the output port.
 
+- Runtime setup context keeps `environment.lock` files that are not beside a
+  Lab manifest. Previously every file named `environment.lock` at any depth was
+  dropped, so setup scripts that read their own lock files (for example
+  `engines/<name>/environment.lock`) failed with missing inputs. The generated
+  lock beside the root or an embedded child Lab's `lab.yaml`/`lab.yml` is still
+  excluded. **Setup identity change:** Labs with such nested lock files get a new
+  `context_sha256` and `setup_sha256`, so their prepared environments are
+  rebuilt once; other Labs keep the same identity.
+
 - Accept `dtype="string"` for array signals during output normalization and
   wire round trips, preserving Unicode text and the declared signal contract.
 
