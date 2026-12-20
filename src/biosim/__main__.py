@@ -654,6 +654,13 @@ def _populate_labs_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentP
     pull_parser.add_argument("--registry-url", default=None)
     pull_parser.add_argument("--json", action="store_true", dest="json_output")
 
+    lock_parser = subparsers.add_parser(
+        "lock", help="Pin a lab's Hub children in biosimulant.lock (version 2)"
+    )
+    lock_parser.add_argument("lab", type=Path, nargs="?", default=Path("."))
+    lock_parser.add_argument("--registry-url", default=None)
+    lock_parser.add_argument("--json", action="store_true", dest="json_output")
+
     add_model_parser = subparsers.add_parser("add-model", help="Add a lab-local model source tree")
     add_model_parser.add_argument("model", type=Path)
     add_model_parser.add_argument("--lab", type=Path, default=Path("."))
@@ -850,6 +857,18 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
                 emit_status=not args.json_output,
             )
             _print_registry_result(payload, json_output=args.json_output)
+            return
+        if args.command == "lock":
+            from .hub import lock_lab
+
+            lock = lock_lab(args.lab, registry_url=args.registry_url)
+            payload = {"command": "labs.lock", **lock}
+            if args.json_output:
+                print(json_dumps(payload))
+            else:
+                print(f"Wrote {lock['path']} (lock_version {lock['lock_version']})")
+                for entry in lock["entries"]:
+                    print(f"  {entry['lab']}@{entry['revision']}  {entry['sha256']}")
             return
         if args.command == "add-model":
             _print_workspace_result(

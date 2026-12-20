@@ -67,6 +67,18 @@ def test_verify_token_reports_the_account(monkeypatch) -> None:
     assert result["verified"] is True
     assert result["account"] == "scientist@example.org"
     assert result["canPublishPackages"] is True
+    assert result["canShareLabs"] is True
+
+
+def test_verify_token_reads_labs_share_scope(monkeypatch) -> None:
+    identity = {**IDENTITY, "scopes": ["packages:read", "labs:share"], "canPublishPackages": False}
+    monkeypatch.setattr(credentials, "urlopen", lambda request, timeout: _Response(identity))
+    result = credentials.verify_token("hub.biosimulant.com", "bsk_live_example")
+    assert result["canShareLabs"] is True
+
+    read_only = {**IDENTITY, "scopes": ["packages:read"], "canPublishPackages": False}
+    monkeypatch.setattr(credentials, "urlopen", lambda request, timeout: _Response(read_only))
+    assert credentials.verify_token("hub.biosimulant.com", "bsk_live_example")["canShareLabs"] is False
 
 
 def test_verify_token_raises_when_the_registry_rejects_it(monkeypatch) -> None:

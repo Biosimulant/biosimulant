@@ -185,6 +185,11 @@ biosimulant labs package path/to/lab --out dist
 # Save a local lab as a new revision of a registry lab (no publish step;
 # the lab's visibility decides who can see it)
 biosimulant labs push path/to/lab owner/lab-name -m "Tune parameters"
+# ...or every lab in a package manifest (CI)
+biosimulant labs push --manifest biosimulant-packages.yaml --dry-run
+
+# Pin Hub children (lab: ns/name, revision: r12) in biosimulant.lock v2
+biosimulant labs lock path/to/lab
 
 # Discover and pull registry labs; refs are owner/lab-name (latest),
 # owner/lab-name@r12 (revision 12), owner/lab-name@<revision id prefix>,

@@ -52,6 +52,8 @@ and `packages publish|ci` were removed; there is no separate publish step):
 
 ```bash
 biosimulant labs push ./my-lab owner/lab-name -m "Tune parameters"
+biosimulant labs push --manifest biosimulant-packages.yaml  # every lab, for CI
+biosimulant labs lock ./my-lab  # write biosimulant.lock v2 for Hub children
 biosimulant labs versions owner/lab-name
 ```
 
@@ -135,8 +137,8 @@ packages:
     visibility: public
 ```
 
-The package repository manifest (validated and built by the
-`biosim.package_repo` Python API) checks the manifest shape, package identity, SemVer versions,
+The package repository manifest (built and pushed by
+`labs push --manifest`, or the `biosim.package_repo` Python API) checks the manifest shape, package identity, SemVer versions,
 source paths, package type, dependency pins, embedded lab/model paths, and archive
 compatibility by building into a temporary directory.
 

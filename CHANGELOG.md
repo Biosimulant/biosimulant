@@ -26,6 +26,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   1 lockfiles are still read. Lab children may use `lab`/`revision` in place
   of `package`/`version`.
 - `lab.yaml` `package`/`version` are no longer required to build a `.bsilab`.
+- `auth login` reports `canShareLabs` and names the `labs:share` scope
+  (registry keys still carry it as `packages:write`); `canPublishPackages`
+  remains as a deprecated alias.
+
+### Added
+
+- `biosimulant labs lock [lab]` resolves the lab's Hub children on the
+  registry and writes a version 2 `biosimulant.lock`.
+- `biosimulant labs push --manifest biosimulant-packages.yaml [--out] [--dry-run]`
+  builds every lab in a package manifest and saves each as a revision, for CI.
+  Entries with `publish: false` are built but skipped.
 
 ## [0.0.46] - 2026-12-19
 

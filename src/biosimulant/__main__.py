@@ -49,6 +49,7 @@ from biosim.managed_runtime import (
     _runtime_cache_root,
     ensure_executor_python,
 )
+from biosim.package_repo import build_package_repo, validate_package_repo
 from biosim.pack import PackageError, build_package, validate_package
 from biosim.registry import PublicRegistryClient, RegistryError, parse_package_reference
 
@@ -102,7 +103,8 @@ COMMANDS: tuple[tuple[str, str], ...] = (
     ("labs info", "Inspect registry lab metadata"),
     ("labs versions", "List a lab's saved revisions"),
     ("labs pull", "Pull a registry lab"),
-    ("labs push", "Save a local lab as a new revision of a registry lab"),
+    ("labs push", "Save a local lab (or every lab in a package manifest) as a new revision"),
+    ("labs lock", "Pin a lab's Hub children in biosimulant.lock (version 2)"),
     ("labs sync-status", "Compare a local lab with a registry revision"),
     ("compatibility standard", "Show the installed compatibility standard release"),
     ("compatibility profiles", "List installed compatibility profiles"),
@@ -462,7 +464,10 @@ def _login_guidance(origin: str) -> None:
     if _is_default_registry(origin):
         _note("Paste a developer API key (it starts with `bsk_live_`).")
         _note(f"Create one at {DEFAULT_TOKEN_CONSOLE_URL}")
-        _note("It needs the packages:read and packages:write scopes.")
+        _note(
+            "It needs the packages:read scope, plus labs:share to save revisions "
+            "(registry keys still list labs:share under its older name, packages:write)."
+        )
     else:
         _note(f"Paste a token issued by {origin}.")
     _note("")
@@ -585,12 +590,14 @@ def _auth(argv: list[str]) -> dict[str, Any]:
         if identity.get("verified"):
             payload["account"] = identity.get("account")
             payload["scopes"] = identity.get("scopes")
-            payload["canPublishPackages"] = identity.get("canPublishPackages")
+            payload["canShareLabs"] = identity.get("canShareLabs")
+            # Deprecated alias of canShareLabs for older Desktop builds.
+            payload["canPublishPackages"] = identity.get("canShareLabs")
             _note(f"Signed in to {stored_origin} as {identity.get('account')}")
-            if not identity.get("canPublishPackages"):
+            if not identity.get("canShareLabs"):
                 _note(
-                    "This credential cannot save revisions. Add the packages:write "
-                    f"scope at {DEFAULT_TOKEN_CONSOLE_URL} if you need to."
+                    "This credential cannot save revisions. Add the labs:share "
+                    f"scope (packages:write on registry keys) at {DEFAULT_TOKEN_CONSOLE_URL} if you need to."
                     if _is_default_registry(stored_origin)
                     else "This credential cannot save revisions."
                 )
@@ -646,7 +653,22 @@ def _labs_push(argv: list[str]) -> dict[str, Any]:
     parser.add_argument("--message", "-m", default=None, help="Short description of the revision")
     parser.add_argument("--registry-url", default=None)
     parser.add_argument("--dry-run", action="store_true", help="Build and validate without uploading")
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help="Package repository manifest (biosimulant-packages.yaml): build every lab in it and save each as a revision",
+    )
+    parser.add_argument("--out", type=Path, default=Path("dist/biosimulant-packages"), help="Build directory for --manifest")
     args = parser.parse_args(argv)
+    if args.manifest is not None:
+        if args.target is not None or args.lab != Path("."):
+            raise CliFailure(
+                "invalid_arguments",
+                "--manifest takes no lab directory or target; each manifest entry names its lab",
+                exit_code=EXIT_USAGE,
+            )
+        return _labs_push_manifest(args)
 
     with contextlib.ExitStack() as stack:
         source = args.lab.expanduser().resolve()
@@ -700,6 +722,63 @@ def _labs_push(argv: list[str]) -> dict[str, Any]:
         "dryRun": False,
         "result": result,
     }
+
+
+def _labs_push_manifest(args: argparse.Namespace) -> dict[str, Any]:
+    """Build every lab in a package manifest and save each as a revision.
+
+    Entries with ``publish: false`` are built but not pushed. Every entry is
+    attempted; the command fails (exit 1) if any save failed, after reporting
+    all of them.
+    """
+
+    manifest = validate_package_repo(args.manifest)
+    skipped = {entry.package for entry in manifest.packages if entry.publish is False}
+    built = build_package_repo(args.manifest, args.out)
+    items: list[dict[str, Any]] = []
+    for entry in built:
+        lab = str(entry["package"])
+        item: dict[str, Any] = {
+            "lab": lab,
+            "path": entry["path"],
+            "sha256": entry["archive_sha256"],
+        }
+        parsed = parse_package_reference(lab, allow_missing_version=True)
+        if parsed is None or parsed.version is not None:
+            item.update(status="failed", error="Manifest package must be namespace/name")
+        elif lab in skipped:
+            item["status"] = "skipped"
+        elif args.dry_run:
+            item["status"] = "dry-run"
+        else:
+            client = PublicRegistryClient.for_reference(parsed, base_url=args.registry_url)
+            try:
+                result = client.push_revision(
+                    Path(str(entry["path"])), lab=parsed.package_name, message=args.message
+                )
+            except RegistryError as exc:
+                item.update(status="failed", error=str(exc))
+            else:
+                item.update(
+                    status="saved",
+                    reference=result.get("ref") if isinstance(result, dict) else None,
+                    result=result,
+                )
+        items.append(item)
+    failed = [item for item in items if item["status"] == "failed"]
+    payload = {
+        "manifest": str(manifest.path),
+        "dryRun": bool(args.dry_run),
+        "items": items,
+    }
+    if failed:
+        raise CliFailure(
+            "push_failed",
+            f"{len(failed)} of {len(items)} revision save(s) failed",
+            exit_code=EXIT_OPERATION,
+            details=payload,
+        )
+    return payload
 
 
 def _declared_lab_name(source: Path) -> str | None:

@@ -267,3 +267,115 @@ def test_canonical_cli_push_requires_a_target(tmp_path: Path, capsys) -> None:
     with pytest.raises(SystemExit) as exc_info:
         canonical_main(["--json", "labs", "push", str(lab_dir), "demo/my-lab@r1", "--dry-run"])
     assert exc_info.value.code == 2
+
+
+def _write_lock_parent(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "lab.yaml").write_text(
+        'schema_version: "2.0"\n'
+        "title: Parent\nmodels: []\n"
+        "children:\n"
+        "  - {alias: hub, lab: acme/child, revision: r7}\n"
+        "  - {alias: old, package: acme/old, version: 1.2.0}\n"
+        "runtime:\n  communication_step: 0.1\n  duration: 0.2\nwiring: []\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+class _LockRegistry:
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def resolve_package(self, lab, revision):
+        return {"package_type": "lab", "sha256": (SHA if revision == "r7" else "f" * 64).upper()}
+
+
+def test_lock_lab_writes_v2_lockfile(tmp_path: Path) -> None:
+    import yaml
+
+    parent = _write_lock_parent(tmp_path / "parent")
+    result = hub_module.lock_lab(parent, client=_LockRegistry())
+    written = yaml.safe_load((parent / "biosimulant.lock").read_text(encoding="utf-8"))
+    assert written == {
+        "lock_version": 2,
+        "entries": [
+            {"lab": "acme/child", "revision": "r7", "sha256": SHA},
+            {"lab": "acme/old", "revision": "1.2.0", "sha256": "f" * 64},
+        ],
+    }
+    assert result["path"] == str(parent / "biosimulant.lock")
+    assert parse_lab_lock(written, label="lock")[("acme/child", "r7")] == SHA
+
+
+def test_lock_lab_rejects_registry_without_sha(tmp_path: Path) -> None:
+    class NoSha(_LockRegistry):
+        def resolve_package(self, lab, revision):
+            return {"package_type": "lab"}
+
+    with pytest.raises(PackageError, match="SHA-256"):
+        hub_module.lock_lab(_write_lock_parent(tmp_path / "parent"), client=NoSha())
+
+
+def test_labs_lock_command(tmp_path: Path, monkeypatch, capsys) -> None:
+    parent = _write_lock_parent(tmp_path / "parent")
+    monkeypatch.setattr(hub_module, "PublicRegistryClient", _LockRegistry)
+    canonical_main(["--json", "labs", "lock", str(parent)])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert (parent / "biosimulant.lock").is_file()
+
+
+def _write_push_manifest(tmp_path: Path) -> Path:
+    _write_lab(tmp_path / "lab-a")
+    _write_lab(tmp_path / "lab-b")
+    manifest = tmp_path / "biosimulant-packages.yaml"
+    manifest.write_text(
+        'schema_version: "1"\npackages:\n'
+        "  - {package: demo/lab-a, version: 1.0.0, type: lab, path: lab-a}\n"
+        "  - {package: demo/lab-b, version: 1.0.0, type: lab, path: lab-b, publish: false}\n",
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def test_labs_push_manifest_saves_each_lab(tmp_path: Path, monkeypatch, capsys) -> None:
+    manifest = _write_push_manifest(tmp_path)
+    pushed: list[str] = []
+
+    def fake_push(self, package_file, *, lab, message=None):
+        pushed.append(lab)
+        return {"ref": f"{lab}@r1"}
+
+    monkeypatch.setattr(PublicRegistryClient, "push_revision", fake_push)
+    out = tmp_path / "dist"
+    canonical_main(["--json", "labs", "push", "--manifest", str(manifest), "--out", str(out), "-m", "ci"])
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert pushed == ["demo/lab-a"]
+    assert [(item["lab"], item["status"]) for item in data["items"]] == [
+        ("demo/lab-a", "saved"),
+        ("demo/lab-b", "skipped"),
+    ]
+    assert data["items"][0]["reference"] == "demo/lab-a@r1"
+
+    canonical_main(["--json", "labs", "push", "--manifest", str(manifest), "--out", str(out), "--dry-run"])
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert [item["status"] for item in data["items"]] == ["dry-run", "skipped"]
+
+
+def test_labs_push_manifest_reports_failures(tmp_path: Path, monkeypatch, capsys) -> None:
+    manifest = _write_push_manifest(tmp_path)
+
+    def failing_push(self, package_file, *, lab, message=None):
+        raise RegistryError("HTTP 500")
+
+    monkeypatch.setattr(PublicRegistryClient, "push_revision", failing_push)
+    with pytest.raises(SystemExit) as exc_info:
+        canonical_main(["--json", "labs", "push", "--manifest", str(manifest), "--out", str(tmp_path / "dist")])
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert "push_failed" in captured.out + captured.err
+
+    with pytest.raises(SystemExit) as exc_info:
+        canonical_main(["--json", "labs", "push", "demo/x", "--manifest", str(manifest)])
+    assert exc_info.value.code == 2

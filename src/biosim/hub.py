@@ -21,6 +21,7 @@ from .pack import (
     _resolve_embedded_dir,
     _safe_yaml_dump,
     lab_child_reference,
+    lab_lock_document,
     parse_lab_lock,
     unpack_package,
     validate_package,
@@ -113,6 +114,49 @@ def _lock_entries(lab_dir: Path) -> dict[tuple[str, str], str]:
         raise PackageError("Hub composition requires PyYAML") from exc
     value = yaml.safe_load(lock_path.read_text(encoding="utf-8")) or {}
     return parse_lab_lock(value, label=str(lock_path))
+
+
+def lock_lab(
+    lab_root: str | Path,
+    *,
+    registry_url: str | None = None,
+    client: Any = None,
+) -> dict[str, Any]:
+    """Write ``biosimulant.lock`` (version 2) for a Lab's Hub-backed children.
+
+    Each ``lab``/``revision`` child (or legacy ``package``/``version``) is
+    resolved on the registry and pinned to the sha256 the registry reports.
+    Only the declaring Lab's own children are locked; a Hub child carries its
+    own lockfile. A Lab without Hub children gets an empty lock.
+    """
+
+    root = Path(lab_root).expanduser().resolve()
+    manifest = _load_lab_manifest_from_dir(root)
+    registry = client if client is not None else PublicRegistryClient(registry_url)
+    entries: dict[tuple[str, str], str] = {}
+    for child in manifest.get("children", []) or []:
+        if not isinstance(child, Mapping):
+            raise PackageError("Lab child entries must be mappings")
+        path = child.get("path")
+        if isinstance(path, str) and path:
+            continue
+        reference = lab_child_reference(child)
+        if reference is None:
+            continue
+        lab, revision = reference
+        if parse_package_reference(f"{lab}@{revision}") is None:
+            raise PackageError(f"Invalid Hub lab reference: {lab}@{revision}")
+        artifact = registry.resolve_package(lab, revision)
+        if artifact.get("package_type", "lab") != "lab":
+            raise PackageError(f"Package {lab}@{revision} is not a lab")
+        sha256 = str(artifact.get("sha256") or "").lower()
+        if not sha256:
+            raise PackageError(f"Registry did not provide an immutable SHA-256 for {lab}@{revision}")
+        entries[(lab, revision)] = sha256
+    document = lab_lock_document(entries)
+    lock_path = root / LOCK_FILE_NAME
+    lock_path.write_bytes(_safe_yaml_dump(document))
+    return {"path": str(lock_path), **document}
 
 
 class _LabDependencyResolver:

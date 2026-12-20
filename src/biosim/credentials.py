@@ -194,6 +194,14 @@ def verify_token(registry: str | None, token: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {"verified": False, "reason": "invalid_response", "registry": origin}
     scopes = payload.get("scopes")
+    scope_list = [str(item) for item in scopes] if isinstance(scopes, list) else []
+    # labs:share replaced packages:write/packages:publish; the registry still
+    # issues the old names, so any of them means the key can save revisions.
+    can_share = bool(
+        payload.get("canShareLabs")
+        or payload.get("canPublishPackages")
+        or {"labs:share", "packages:write", "packages:publish"} & set(scope_list)
+    )
     return {
         "verified": True,
         "registry": origin,
@@ -202,7 +210,9 @@ def verify_token(registry: str | None, token: str) -> dict[str, Any]:
         "authKind": payload.get("authKind"),
         "scopes": [str(item) for item in scopes] if isinstance(scopes, list) else [],
         "canReadPackages": bool(payload.get("canReadPackages")),
-        "canPublishPackages": bool(payload.get("canPublishPackages")),
+        "canShareLabs": can_share,
+        # Deprecated alias of canShareLabs, kept for older callers.
+        "canPublishPackages": can_share,
     }
 
 
