@@ -269,7 +269,7 @@ def main(argv: list[str] | None = None) -> None:
             raise CliFailure(
                 "command_removed",
                 f"`biosimulant {' '.join(removed)}` "
-                f"was removed. {PUSH_REPLACEMENT}",
+                f"was removed. {PUSH_REPLACEMENT.removeprefix('Publishing was removed. ')}",
                 exit_code=EXIT_USAGE,
                 details={"replacement": "labs push"},
             )
