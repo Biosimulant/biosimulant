@@ -1,11 +1,5 @@
 # Changelog
 
-## 0.0.38
-
-- Remove biological profile and payload grading. Legacy contracts/catalogue references remain descriptive; structural port, shape, dtype, format and unit checks remain.
-- Add explicit `ExecutionOutcome` reporting for child-command failures and partial computations, retained in result documents and snapshots independently of outputs.
-- Keep existing Lab interfaces and manifests readable. File-only work requires no visualization. The compatibility catalogue is optional runtime metadata.
-
 All notable changes to `biosimulant` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
@@ -150,6 +144,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - With `BIOSIM_PROGRESS_EVENTS=1`, lab runs write `BSIM_PROGRESS: {json}` lines
   to stderr at start, per whole percent of simulated time (or at least every
   5 seconds), and at finish, and show dependency install output as it happens.
+
+## [0.0.38] - 2026-10-23
+
+- Remove biological profile and payload grading. Legacy contracts/catalogue references remain descriptive; structural port, shape, dtype, format and unit checks remain.
+- Add explicit `ExecutionOutcome` reporting for child-command failures and partial computations, retained in result documents and snapshots independently of outputs.
+- Keep existing Lab interfaces and manifests readable. File-only work requires no visualization. The compatibility catalogue is optional runtime metadata.
 
 ## [0.0.37] - 2026-10-11
 
