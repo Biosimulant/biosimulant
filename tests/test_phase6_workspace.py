@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from biosim.__main__ import main
+from biosim.__main__ import _main_packages, main
 from biosim.pack import validate_package
 
 
@@ -301,14 +301,36 @@ def test_local_lab_save_can_create_first_manifest_snapshot(
     assert payload["lab"]["title"] == "First Save Lab"
 
 
-def test_legacy_entrypoint_directs_publish_to_canonical_cli(capsys) -> None:
+def test_legacy_entrypoint_points_removed_publish_at_push(capsys) -> None:
     with pytest.raises(SystemExit) as exc_info:
         main(["labs", "publish", "./lab", "--json"], prog="biosimulant")
+
+    assert exc_info.value.code == 2
+    payload = json.loads(capsys.readouterr().err)
+    assert payload["error"] == "command_removed"
+    assert payload["command"] == "labs publish"
+    assert "labs push" in payload["replacement"]
+
+
+def test_legacy_entrypoint_directs_push_to_canonical_cli(capsys) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        main(["labs", "push", "./lab", "--json"], prog="biosimulant")
 
     assert exc_info.value.code == 7
     payload = json.loads(capsys.readouterr().err)
     assert payload["error"] == "canonical_cli_required"
-    assert payload["command"] == "labs publish"
+    assert payload["command"] == "labs push"
+
+
+@pytest.mark.parametrize("command", ["publish", "ci"])
+def test_legacy_packages_publish_commands_point_at_push(capsys, command) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        _main_packages([command, "manifest.yaml", "--json"])
+
+    assert exc_info.value.code == 2
+    payload = json.loads(capsys.readouterr().err)
+    assert payload["command"] == f"packages {command}"
+    assert "labs push" in payload["replacement"]
 
 
 def test_top_level_models_surface_is_removed(capsys) -> None:

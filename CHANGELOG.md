@@ -13,6 +13,20 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Publishing is replaced by revisions. `biosimulant labs push [lab] <ns/name>`
+  saves a lab as a new revision (`POST /labs/{ns}/{name}/revisions`);
+  `labs release *`, `labs publish` and `packages publish|ci` now exit with a
+  message pointing at `labs push`. `labs versions` lists revisions
+  (`--line`, `--cursor`).
+- Lab references accept `ns/name@r<N>` and `ns/name@<hex revision id>`;
+  legacy `ns/name@1.2.0` still parses and resolves.
+- `biosimulant.lock` version 2 (`entries: [{lab, revision, sha256}]`); version
+  1 lockfiles are still read. Lab children may use `lab`/`revision` in place
+  of `package`/`version`.
+- `lab.yaml` `package`/`version` are no longer required to build a `.bsilab`.
+
 ## [0.0.46] - 2026-12-19
 
 ### Added

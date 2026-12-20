@@ -49,7 +49,6 @@ from biosim.managed_runtime import (
     _runtime_cache_root,
     ensure_executor_python,
 )
-from biosim.package_repo import build_package_repo, validate_package_repo
 from biosim.pack import PackageError, build_package, validate_package
 from biosim.registry import PublicRegistryClient, RegistryError, parse_package_reference
 
@@ -101,14 +100,10 @@ COMMANDS: tuple[tuple[str, str], ...] = (
     ("labs package", "Build a lab package"),
     ("labs search", "Search a Biosimulant registry"),
     ("labs info", "Inspect registry lab metadata"),
-    ("labs versions", "List immutable registry versions"),
+    ("labs versions", "List a lab's saved revisions"),
     ("labs pull", "Pull a registry lab"),
-    ("labs publish", "Publish an immutable lab version"),
-    ("labs sync-status", "Compare a local lab with its registry version"),
-    ("labs release validate", "Validate a release manifest"),
-    ("labs release build", "Build a release manifest"),
-    ("labs release publish", "Build and publish a release manifest"),
-    ("labs release ci", "Validate, build, and publish a release manifest"),
+    ("labs push", "Save a local lab as a new revision of a registry lab"),
+    ("labs sync-status", "Compare a local lab with a registry revision"),
     ("compatibility standard", "Show the installed compatibility standard release"),
     ("compatibility profiles", "List installed compatibility profiles"),
     ("compatibility show", "Show one exact compatibility profile"),
@@ -151,6 +146,28 @@ UNAVAILABLE_COMMANDS: dict[str, str] = {
         "use `biosimulant runs get` for a managed run."
     ),
 }
+
+
+# Publishing was removed: a Lab is shared by saving revisions to it, and its
+# visibility decides who sees them. The old command names fail with a pointer.
+PUSH_REPLACEMENT = (
+    "Publishing was removed. Save a revision with "
+    "`biosimulant labs push [lab-dir] <namespace/name>`; the Lab's visibility "
+    "decides who can see it."
+)
+REMOVED_PUBLISH_COMMANDS: tuple[tuple[str, ...], ...] = (
+    ("labs", "release"),
+    ("labs", "publish"),
+    ("packages", "publish"),
+    ("packages", "ci"),
+)
+
+
+def _removed_publish_command(args: list[str]) -> tuple[str, ...] | None:
+    for prefix in REMOVED_PUBLISH_COMMANDS:
+        if tuple(args[: len(prefix)]) == prefix:
+            return prefix
+    return None
 
 
 _DEPRECATED_DESKTOP_COMMANDS = {
@@ -246,13 +263,16 @@ def main(argv: list[str] | None = None) -> None:
             payload = _runs(args[1:])
         elif args[0] == "jobs":
             payload = _jobs(args[1:])
-        elif args[:3] in (
-            ["labs", "release", "publish"],
-            ["labs", "release", "ci"],
-        ):
-            payload = _labs_release_publish(args[3:], ci=args[2] == "ci")
-        elif args[:2] == ["labs", "publish"]:
-            payload = _labs_publish(args[2:])
+        elif removed := _removed_publish_command(args):
+            raise CliFailure(
+                "command_removed",
+                f"`biosimulant {' '.join(removed)}` "
+                f"was removed. {PUSH_REPLACEMENT}",
+                exit_code=EXIT_USAGE,
+                details={"replacement": "labs push"},
+            )
+        elif args[:2] == ["labs", "push"]:
+            payload = _labs_push(args[2:])
         elif args[:2] == ["labs", "sync-status"]:
             payload = _labs_sync_status(args[2:])
         elif args[0] in _DEPRECATED_DESKTOP_COMMANDS or (
@@ -447,7 +467,7 @@ def _login_guidance(origin: str) -> None:
         _note(f"Paste a token issued by {origin}.")
     _note("")
     _note(
-        "Sign-in is only needed for private labs and publishing. "
+        "Sign-in is only needed for private labs and saving revisions. "
         "Local runs and public pulls work without it."
     )
     _note("")
@@ -548,7 +568,7 @@ def _auth(argv: list[str]) -> dict[str, Any]:
             exit_code=EXIT_USAGE,
         )
 
-    # Verify before storing so a bad paste fails here, not at the next publish.
+    # Verify before storing so a bad paste fails here, not at the next push.
     identity: dict[str, Any] | None = None
     if not args.no_verify:
         identity = verify_token(origin, token)
@@ -569,10 +589,10 @@ def _auth(argv: list[str]) -> dict[str, Any]:
             _note(f"Signed in to {stored_origin} as {identity.get('account')}")
             if not identity.get("canPublishPackages"):
                 _note(
-                    "This credential cannot publish. Add the packages:write "
+                    "This credential cannot save revisions. Add the packages:write "
                     f"scope at {DEFAULT_TOKEN_CONSOLE_URL} if you need to."
                     if _is_default_registry(stored_origin)
-                    else "This credential cannot publish."
+                    else "This credential cannot save revisions."
                 )
     return payload
 
@@ -608,18 +628,31 @@ def _runtime(argv: list[str]) -> dict[str, Any]:
     }
 
 
-def _labs_publish(argv: list[str]) -> dict[str, Any]:
-    parser = _parser(prog="biosimulant labs publish")
-    parser.add_argument("lab", type=Path)
-    parser.add_argument("reference", nargs="?")
-    parser.add_argument("--visibility", choices=("private", "public"), default="private")
+def _labs_push(argv: list[str]) -> dict[str, Any]:
+    parser = _parser(
+        prog="biosimulant labs push",
+        description=(
+            "Save a local lab (source tree or .bsilab) as a new revision of a "
+            "registry lab. There is no separate publish step: the lab's "
+            "visibility decides who can see the revision."
+        ),
+    )
+    parser.add_argument("lab", type=Path, nargs="?", default=Path("."))
+    parser.add_argument(
+        "target",
+        nargs="?",
+        help="[registry/]namespace/name of the lab to save to (default: lab.yaml `lab` or `package`)",
+    )
+    parser.add_argument("--message", "-m", default=None, help="Short description of the revision")
     parser.add_argument("--registry-url", default=None)
+    parser.add_argument("--dry-run", action="store_true", help="Build and validate without uploading")
     args = parser.parse_args(argv)
 
     with contextlib.ExitStack() as stack:
         source = args.lab.expanduser().resolve()
+        declared_lab = _declared_lab_name(source)
         if source.is_dir():
-            temp_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="biosimulant-publish-")))
+            temp_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="biosimulant-push-")))
             package_file = build_package(source, output_path=temp_dir / "package.bsilab")
         else:
             package_file = source
@@ -630,99 +663,77 @@ def _labs_publish(argv: list[str]) -> dict[str, Any]:
                 "; ".join(validation.errors) or "Lab package validation failed",
                 exit_code=EXIT_INVALID,
             )
-        metadata = validation.metadata
-        package_name = str(metadata.get("package") or "")
-        version = str(metadata.get("version") or "")
-        if args.reference:
-            parsed = parse_package_reference(args.reference)
-            if parsed is None or parsed.version is None:
-                raise CliFailure(
-                    "invalid_reference",
-                    "Publish reference must use [registry/]namespace/name@version",
-                    exit_code=EXIT_USAGE,
-                )
-            package_name, version = parsed.package_name, parsed.version
-            client = PublicRegistryClient.for_reference(parsed, base_url=args.registry_url)
-        else:
-            if not package_name or not version:
-                raise CliFailure(
-                    "invalid_content",
-                    "Package metadata must declare package and version",
-                    exit_code=EXIT_INVALID,
-                )
-            client = PublicRegistryClient(args.registry_url)
-        result = client.publish_package(
-            package_file,
-            package_name=package_name,
-            version=version,
-            visibility=args.visibility,
-        )
+        target = args.target or declared_lab
+        if not target:
+            raise CliFailure(
+                "invalid_reference",
+                "Name the lab to save to: `biosimulant labs push [lab-dir] <namespace/name>`",
+                exit_code=EXIT_USAGE,
+            )
+        parsed = parse_package_reference(target, allow_missing_version=True)
+        if parsed is None or parsed.version is not None:
+            raise CliFailure(
+                "invalid_reference",
+                "Push target must be [registry/]namespace/name without @revision",
+                exit_code=EXIT_USAGE,
+            )
         package_sha256 = hashlib.sha256(package_file.read_bytes()).hexdigest()
+        client = PublicRegistryClient.for_reference(parsed, base_url=args.registry_url)
+        if args.dry_run:
+            return {
+                "lab": parsed.package_name,
+                "registry": client.registry_origin,
+                "sha256": package_sha256,
+                "dryRun": True,
+                "result": None,
+            }
+        result = client.push_revision(
+            package_file,
+            lab=parsed.package_name,
+            message=args.message,
+        )
     return {
-        "reference": f"{package_name}@{version}",
+        "lab": parsed.package_name,
         "registry": client.registry_origin,
+        "reference": result.get("ref") if isinstance(result, dict) else None,
         "sha256": package_sha256,
+        "dryRun": False,
         "result": result,
     }
 
 
-def _labs_release_publish(argv: list[str], *, ci: bool) -> dict[str, Any]:
-    command = "ci" if ci else "publish"
-    parser = _parser(prog=f"biosimulant labs release {command}")
-    parser.add_argument("manifest", type=Path)
-    parser.add_argument("--out", type=Path, default=Path("dist/biosimulant-packages"))
-    parser.add_argument("--registry-url", default=None)
-    parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args(argv)
-    manifest = validate_package_repo(args.manifest)
-    built = build_package_repo(args.manifest, args.out)
-    if args.dry_run:
-        return {
-            "manifest": str(manifest.path),
-            "built": built,
-            "published": [],
-            "dryRun": True,
-        }
-    published = []
-    for entry in built:
-        package_name = str(entry["package"])
-        version = str(entry["version"])
-        package_file = Path(str(entry["path"]))
-        reference = parse_package_reference(f"{package_name}@{version}")
-        if reference is None:
-            raise CliFailure(
-                "invalid_reference",
-                f"Invalid release package reference: {package_name}@{version}",
-                exit_code=EXIT_INVALID,
-            )
-        client = PublicRegistryClient.for_reference(
-            reference,
-            base_url=args.registry_url,
-        )
-        result = client.publish_package(
-            package_file,
-            package_name=package_name,
-            version=version,
-            visibility=str(entry.get("visibility") or "private"),
-        )
-        published.append(
-            {
-                "reference": f"{package_name}@{version}",
-                "sha256": hashlib.sha256(package_file.read_bytes()).hexdigest(),
-                "result": result,
-            }
-        )
-    return {
-        "manifest": str(manifest.path),
-        "built": built,
-        "published": published,
-        "dryRun": False,
-    }
+def _declared_lab_name(source: Path) -> str | None:
+    """Read ``lab`` (or legacy ``package``) from a source tree's lab.yaml."""
+
+    if not source.is_dir():
+        return None
+    for name in ("lab.yaml", "lab.yml"):
+        manifest_path = source / name
+        if manifest_path.is_file():
+            try:
+                import yaml  # type: ignore
+
+                manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+            except Exception:
+                return None
+            if not isinstance(manifest, dict):
+                return None
+            for key in ("lab", "package"):
+                value = manifest.get(key)
+                if isinstance(value, str) and "/" in value and not value.startswith("local/"):
+                    return value.strip()
+            return None
+    return None
 
 
 def _labs_sync_status(argv: list[str]) -> dict[str, Any]:
     parser = _parser(prog="biosimulant labs sync-status")
     parser.add_argument("lab", type=Path, nargs="?", default=Path("."))
+    parser.add_argument(
+        "reference",
+        nargs="?",
+        help="namespace/name@revision to compare with (default: lab.yaml package@version)",
+    )
     parser.add_argument("--registry-url", default=None)
     args = parser.parse_args(argv)
     source = args.lab.expanduser().resolve()
@@ -741,13 +752,15 @@ def _labs_sync_status(argv: list[str]) -> dict[str, Any]:
             )
         package_name = str(validation.metadata.get("package") or "")
         version = str(validation.metadata.get("version") or "")
-        reference = parse_package_reference(f"{package_name}@{version}")
-        if reference is None:
+        raw_reference = args.reference or f"{package_name}@{version}"
+        reference = parse_package_reference(raw_reference)
+        if reference is None or reference.version is None:
             raise CliFailure(
                 "invalid_reference",
-                "Lab metadata must declare package and version",
+                "Pass the registry revision to compare with, e.g. namespace/name@r3",
                 exit_code=EXIT_INVALID,
             )
+        package_name, version = reference.package_name, reference.version
         client = PublicRegistryClient.for_reference(
             reference,
             base_url=args.registry_url,

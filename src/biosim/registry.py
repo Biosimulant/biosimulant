@@ -31,6 +31,15 @@ REGISTRY_PACKAGE_ACCEPT = "application/zip, application/octet-stream, */*"
 _PACKAGE_NAME_RE = re.compile(
     r"^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*(?:@[A-Za-z0-9][A-Za-z0-9.+_-]*)?$"
 )
+# The part after ``@`` in a Lab reference: ``r<N>`` (main-line revision
+# sequence), a hex prefix (>= 8) of a revision id or sha256, or a legacy SemVer
+# release which resolves forever to the old Lab version.
+REVISION_SEQUENCE_RE = re.compile(r"^r([0-9]+)$")
+REVISION_ID_RE = re.compile(r"^[0-9a-f]{8,64}$")
+LEGACY_SEMVER_RE = re.compile(
+    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
 _REGISTRY_HOST_RE = re.compile(
     r"^(?:localhost(?::[0-9]+)?|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]+)?)$"
 )
@@ -43,14 +52,51 @@ class PackageReference:
     registry: str | None = None
 
     @property
+    def version_kind(self) -> str | None:
+        """Classify the ``@`` part: ``revision_sequence``, ``revision_id``, ``semver`` or ``other``."""
+
+        return reference_version_kind(self.version)
+
+    @property
+    def is_revision(self) -> bool:
+        return self.version_kind in {"revision_sequence", "revision_id"}
+
+    @property
     def qualified_name(self) -> str:
         prefix = f"{self.registry}/" if self.registry else ""
         suffix = f"@{self.version}" if self.version else ""
         return f"{prefix}{self.package_name}{suffix}"
 
 
+def reference_version_kind(version: str | None) -> str | None:
+    """Classify the part of a Lab reference after ``@``.
+
+    ``r12`` is a main-line revision sequence, an 8-64 character lowercase hex
+    string is a revision id (or sha256) prefix, and a SemVer value is a legacy
+    release. All-digit hex such as ``12345678`` counts as a revision id.
+    """
+
+    if version is None:
+        return None
+    if REVISION_SEQUENCE_RE.match(version):
+        return "revision_sequence"
+    if REVISION_ID_RE.match(version):
+        return "revision_id"
+    if LEGACY_SEMVER_RE.match(version):
+        return "semver"
+    return "other"
+
+
+def is_revision_ref(version: str | None) -> bool:
+    return reference_version_kind(version) in {"revision_sequence", "revision_id"}
+
+
 class RegistryError(PackageError):
     """Raised when the public Biosimulant registry cannot satisfy a request."""
+
+
+class RegistryNotFoundError(RegistryError):
+    """Raised when the registry answers HTTP 404."""
 
 
 class PublicRegistryClient:
@@ -184,11 +230,33 @@ class PublicRegistryClient:
         *,
         page: int = 1,
         page_size: int = 20,
+        line: str = "main",
+        cursor: str | None = None,
     ) -> dict[str, Any]:
+        """List a Lab's revisions (newest first).
+
+        Uses ``GET /labs/{ns}/{name}/revisions`` (or ``/labs/{lab_id}/revisions``)
+        and falls back to the legacy versions listing when the registry does
+        not serve revisions yet.
+        """
+
         parsed = parse_package_reference(reference, allow_missing_version=True)
         self._ensure_discovered()
+        revision_params: list[tuple[str, str | int | None]] = [
+            ("line", line),
+            ("limit", page_size),
+            ("cursor", cursor),
+        ]
         if self._v1 and parsed is not None:
             namespace, name = parsed.package_name.split("/", 1)
+            try:
+                return self._json(
+                    "GET",
+                    f"/labs/{quote(namespace, safe='')}/{quote(name, safe='')}/revisions",
+                    params=revision_params,
+                )
+            except RegistryNotFoundError:
+                pass
             return self._json(
                 "GET",
                 f"/packages/{quote(namespace, safe='')}/{quote(name, safe='')}/versions",
@@ -202,6 +270,14 @@ class PublicRegistryClient:
                 raise RegistryError(
                     f"Package {reference} is not linked to a downloadable lab"
                 )
+        try:
+            return self._json(
+                "GET",
+                f"/labs/{quote(lab_id, safe='')}/revisions",
+                params=revision_params,
+            )
+        except RegistryNotFoundError:
+            pass
         return self._json(
             "GET",
             f"/labs/{quote(lab_id, safe='')}/versions",
@@ -212,6 +288,8 @@ class PublicRegistryClient:
         self, package_name: str, version: str | None = None
     ) -> dict[str, Any]:
         self._ensure_discovered()
+        if is_revision_ref(version):
+            return self.resolve_revision(package_name, str(version))
         if self._v1:
             namespace, name = package_name.split("/", 1)
             path = f"/packages/{quote(namespace, safe='')}/{quote(name, safe='')}"
@@ -226,6 +304,34 @@ class PublicRegistryClient:
         params = [("version", version)] if version else None
         return self._json("GET", path, params=params)
 
+    def resolve_revision(self, lab: str, revision: str) -> dict[str, Any]:
+        """Resolve ``ns/name@r<N>`` or ``ns/name@<hex>`` to one revision.
+
+        The returned mapping always carries ``package_type: lab`` and the
+        revision's ``sha256`` so callers can verify downloads.
+        """
+
+        self._ensure_discovered()
+        namespace, name = lab.split("/", 1)
+        payload = self._json(
+            "GET",
+            f"/labs/{quote(namespace, safe='')}/{quote(name, safe='')}/revisions/"
+            f"{quote(revision, safe='')}",
+        )
+        payload.setdefault("package_type", "lab")
+        payload.setdefault("revision", revision)
+        return payload
+
+    def download_revision(self, lab: str, revision: str) -> bytes:
+        self._ensure_discovered()
+        namespace, name = lab.split("/", 1)
+        return self._bytes(
+            "GET",
+            f"/labs/{quote(namespace, safe='')}/{quote(name, safe='')}/revisions/"
+            f"{quote(revision, safe='')}/download",
+            accept=REGISTRY_PACKAGE_ACCEPT,
+        )
+
     def get_lab(self, lab_id: str) -> dict[str, Any]:
         self._ensure_discovered()
         return self._json("GET", f"/labs/{quote(lab_id, safe='')}")
@@ -238,6 +344,8 @@ class PublicRegistryClient:
         version: str | None = None,
     ) -> bytes:
         self._ensure_discovered()
+        if package_name and is_revision_ref(version):
+            return self.download_revision(package_name, str(version))
         if self._v1:
             if not package_name or not version:
                 raise RegistryError(
@@ -256,36 +364,49 @@ class PublicRegistryClient:
             accept=REGISTRY_PACKAGE_ACCEPT,
         )
 
-    def publish_package(
+    def push_revision(
         self,
         package_file: str | Path,
         *,
-        package_name: str,
-        version: str,
-        visibility: str = "private",
+        lab: str,
+        message: str | None = None,
     ) -> dict[str, Any]:
+        """Save a revision on ``lab`` (``ns/name``) from a ``.bsilab`` bundle.
+
+        ``POST /labs/{ns}/{name}/revisions`` with a multipart ``bundle`` file.
+        Whether the revision is public follows the Lab's visibility; there is
+        no separate publish step.
+        """
+
         self._ensure_discovered()
-        if not self._v1:
-            raise RegistryError("Publishing requires Biosimulant Registry API v1")
         if not self.token:
-            raise RegistryError("Registry authentication is required for publishing")
+            raise RegistryError("Registry authentication is required to save a revision")
         path = Path(package_file).expanduser().resolve()
         if not path.is_file():
             raise RegistryError(f"Package file not found: {path}")
+        namespace, name = _split_lab_name(lab)
         content = path.read_bytes()
         sha256 = hashlib.sha256(content).hexdigest()
+        fields = {"sha256": sha256}
+        if message:
+            fields["message"] = message
+        body, content_type = _multipart_body(
+            fields, file_field="bundle", filename=path.name, content=content
+        )
         return self._json(
             "POST",
-            "/packages",
-            body=content,
-            content_type="application/octet-stream",
-            headers={
-                "X-Biosimulant-Filename": path.name,
-                "X-Biosimulant-Package": package_name,
-                "X-Biosimulant-Version": version,
-                "X-Biosimulant-Visibility": visibility,
-                "X-Biosimulant-Sha256": sha256,
-            },
+            f"/labs/{quote(namespace, safe='')}/{quote(name, safe='')}/revisions",
+            body=body,
+            content_type=content_type,
+            headers={"X-Biosimulant-Sha256": sha256},
+        )
+
+    def publish_package(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Removed: publishing is replaced by saving a revision (``push_revision``)."""
+
+        raise RegistryError(
+            "Publishing was removed. Save a revision with `biosimulant labs push` "
+            "(PublicRegistryClient.push_revision)."
         )
 
     def _url(
@@ -393,10 +514,40 @@ class PublicRegistryClient:
                     "Registry item is private or access is forbidden (HTTP 403)"
                 ) from exc
             if exc.code == 404:
-                raise RegistryError("Registry item was not found (HTTP 404)") from exc
+                raise RegistryNotFoundError("Registry item was not found (HTTP 404)") from exc
             raise RegistryError(f"Registry request failed with HTTP {exc.code}: {body}") from exc
         except URLError as exc:
             raise RegistryError(f"Registry request failed: {exc.reason}") from exc
+
+
+def _split_lab_name(lab: str) -> tuple[str, str]:
+    parsed = parse_package_reference(lab, allow_missing_version=True)
+    if parsed is None or parsed.version is not None:
+        raise RegistryError("Lab must be namespace/name")
+    namespace, name = parsed.package_name.split("/", 1)
+    return namespace, name
+
+
+def _multipart_body(
+    fields: dict[str, str], *, file_field: str, filename: str, content: bytes
+) -> tuple[bytes, str]:
+    boundary = f"biosimulant-{hashlib.sha256(content).hexdigest()[:24]}"
+    parts: list[bytes] = []
+    for key, value in fields.items():
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+        )
+    safe_name = filename.replace('"', "_").replace("\r", "_").replace("\n", "_")
+    parts.append(
+        (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; "
+            f"filename=\"{safe_name}\"\r\nContent-Type: application/zip\r\n\r\n"
+        ).encode()
+        + content
+        + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
 def parse_package_reference(

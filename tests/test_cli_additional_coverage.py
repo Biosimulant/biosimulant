@@ -337,8 +337,6 @@ def test_labs_dispatcher_covers_oss_commands_with_lightweight_fakes(monkeypatch,
         ["rename", "Only Name", "--json"],
         ["delete", str(lab_path), "--yes"],
         ["package", str(lab_path), "--out", str(tmp_path / "dist"), "--visibility", "public"],
-        ["release", "validate", str(manifest_path), "--json"],
-        ["release", "build", str(manifest_path), "--out", str(tmp_path / "dist")],
         ["search", "hello", "--tags", "demo"],
         ["info", "demo/lab", "--json"],
         ["versions", "demo/lab"],
@@ -425,8 +423,10 @@ def test_labs_dispatcher_covers_validate_run_serve_and_compatibility_paths(monke
 
     with pytest.raises(SystemExit) as exc_info:
         cli._main_labs(["release", "publish", "manifest.yaml", "--json"])
-    assert exc_info.value.code == 7
-    assert '"command": "labs release publish"' in capsys.readouterr().err
+    assert exc_info.value.code == 2
+    removed = capsys.readouterr().err
+    assert '"command": "labs release"' in removed
+    assert "labs push" in removed
 
 
 def test_labs_serve_reinvokes_managed_python_before_serving(

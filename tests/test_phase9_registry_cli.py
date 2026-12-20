@@ -27,12 +27,13 @@ def test_labs_registry_read_commands_use_public_client(monkeypatch, capsys) -> N
         def lab_info(self, reference):
             return {"id": "lab-1", "reference": reference}
 
-        def lab_versions(self, reference, *, page, page_size):
+        def lab_versions(self, reference, *, page, page_size, line="main", cursor=None):
             return {
                 "reference": reference,
                 "versions": ["1.0.0"],
                 "page": page,
                 "page_size": page_size,
+                "line": line,
             }
 
     monkeypatch.setattr(cli_main, "PublicRegistryClient", FakeRegistryClient)

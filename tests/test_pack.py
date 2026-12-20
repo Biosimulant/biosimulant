@@ -555,13 +555,18 @@ def test_identity_free_lab_source_uses_transient_identity_for_validation(
     assert validation.metadata["version"] == "0.1.0"
 
 
-def test_identity_free_lab_requires_release_identity_for_standalone_package(
+def test_identity_free_lab_packages_without_release_identity(
     tmp_path: Path,
 ):
     lab_dir = _write_lab(tmp_path / "identity-free-lab")
 
-    with pytest.raises(PackageError, match="pass --package"):
-        build_package(lab_dir)
+    # Identity comes from the Lab and the revision it is saved as, so a
+    # standalone package no longer needs lab.yaml package/version.
+    default_package = build_package(lab_dir, output_path=tmp_path / "default.bsilab")
+    default_validation = validate_package(default_package)
+    assert default_validation.valid
+    assert default_validation.metadata["package"] == "local/identity-free-lab"
+    assert default_validation.metadata["version"] == "0.1.0"
 
     package_path = build_package(
         lab_dir,

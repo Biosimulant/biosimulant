@@ -20,6 +20,8 @@ from .pack import (
     _load_model_manifest_from_dir,
     _resolve_embedded_dir,
     _safe_yaml_dump,
+    lab_child_reference,
+    parse_lab_lock,
     unpack_package,
     validate_package,
 )
@@ -71,11 +73,10 @@ def materialize_vendored_lab(
             alias = child.get("alias")
             if not isinstance(alias, str) or not alias:
                 raise PackageError("Lab child entries require alias")
-            package, version = child.get("package"), child.get("version")
             path = child.get("path")
-            if isinstance(package, str) or isinstance(version, str):
-                if not isinstance(package, str) or not isinstance(version, str):
-                    raise PackageError(f"Lab child '{alias}' requires package and exact version")
+            hub_reference = None if isinstance(path, str) and path else lab_child_reference(child)
+            if hub_reference is not None:
+                package, version = hub_reference
                 reference = (package, version)
                 if reference in references:
                     raise PackageError(f"Circular Hub lab reference detected at {package}@{version}")
@@ -94,7 +95,7 @@ def materialize_vendored_lab(
             elif isinstance(path, str) and path:
                 materialize(_resolve_embedded_dir(lab_dir, lab_dir, path), references)
             else:
-                raise PackageError(f"Lab child '{alias}' requires path or package and version")
+                raise PackageError(f"Lab child '{alias}' requires path or lab and revision")
         if changed:
             (lab_dir / "lab.yaml").write_bytes(_safe_yaml_dump(manifest))
 
@@ -111,25 +112,7 @@ def _lock_entries(lab_dir: Path) -> dict[tuple[str, str], str]:
     except ImportError as exc:  # pragma: no cover - package dependency guard
         raise PackageError("Hub composition requires PyYAML") from exc
     value = yaml.safe_load(lock_path.read_text(encoding="utf-8")) or {}
-    if not isinstance(value, Mapping) or value.get("lock_version") != 1:
-        raise PackageError(f"{lock_path} must declare lock_version: 1")
-    dependencies = value.get("dependencies")
-    if not isinstance(dependencies, list):
-        raise PackageError(f"{lock_path} must contain a dependencies list")
-    entries: dict[tuple[str, str], str] = {}
-    for item in dependencies:
-        if not isinstance(item, Mapping):
-            raise PackageError(f"{lock_path} contains an invalid dependency")
-        package = item.get("package")
-        version = item.get("version")
-        sha256 = item.get("artifact_sha256")
-        if not all(isinstance(value, str) and value for value in (package, version, sha256)):
-            raise PackageError(f"{lock_path} dependency entries require package, version, and artifact_sha256")
-        key = (package, version)
-        if key in entries:
-            raise PackageError(f"{lock_path} contains duplicate dependency {package}@{version}")
-        entries[key] = sha256.lower()
-    return entries
+    return parse_lab_lock(value, label=str(lock_path))
 
 
 class _LabDependencyResolver:
@@ -171,7 +154,7 @@ class _LabDependencyResolver:
             return destination
 
         self.dependency_root.mkdir(parents=True, exist_ok=True)
-        if getattr(self.client, "_v1", False):
+        if getattr(self.client, "_v1", False) or parsed.is_revision:
             archive = self.client.download_package(
                 str(artifact.get("id") or ""),
                 package_name=package,
@@ -238,9 +221,10 @@ def _tree_from_lab_dir(
         if isinstance(path, str) and path:
             child_dir = _resolve_embedded_dir(lab_dir, lab_dir, path)
         else:
-            package, version = entry.get("package"), entry.get("version")
-            if not isinstance(package, str) or not isinstance(version, str):
-                raise PackageError(f"Lab child '{alias}' requires path or package and version")
+            hub_reference = lab_child_reference(entry)
+            if hub_reference is None:
+                raise PackageError(f"Lab child '{alias}' requires path or lab and revision")
+            package, version = hub_reference
             child_dir = resolver.resolve(package=package, version=version, declaring_lab_dir=lab_dir)
         child_tree, child_manifest = _tree_from_lab_dir(
             lab_dir=child_dir, resolver=resolver, visited=seen, depth=depth + 1,

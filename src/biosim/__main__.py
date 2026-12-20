@@ -79,6 +79,7 @@ from .registry import (
     PublicRegistryClient,
     PackageReference,
     cached_lab_destination_for_reference,
+    is_revision_ref,
     lab_destination_for_reference,
     parse_package_reference,
 )
@@ -393,8 +394,8 @@ def main(argv: list[str] | None = None, *, prog: str = "biosimulant") -> None:
 def _removed_command_or_exit(command: str, *, prog: str, json_output: bool) -> None:
     replacements = {
         "pack": "Use `biosimulant labs package`, `biosimulant labs validate`, `biosimulant labs run`, or `biosimulant labs pull`.",
-        "packages": "Use `biosimulant labs package` or `biosimulant labs release ...`.",
-        "hub": "Use object commands such as `biosimulant labs search`, `biosimulant labs info`, `biosimulant labs publish`, or `biosimulant runs remote ...`.",
+        "packages": "Use `biosimulant labs package` or `biosimulant labs push`.",
+        "hub": "Use object commands such as `biosimulant labs search`, `biosimulant labs info`, `biosimulant labs push`, or `biosimulant runs remote ...`.",
         "models": "Use lab-scoped model commands: `biosimulant labs add-model`, `biosimulant labs vendor-model`, and `biosimulant labs change-model`.",
     }
     payload = {
@@ -410,9 +411,18 @@ def _removed_command_or_exit(command: str, *, prog: str, json_output: bool) -> N
     raise SystemExit(2)
 
 
+PUSH_REPLACEMENT = (
+    "Publishing was removed. Save a revision with "
+    "`biosimulant labs push [lab-dir] <namespace/name>`; the Lab's visibility "
+    "decides who can see it."
+)
+
+
 def _removed_labs_command_or_exit(command: str, *, prog: str, json_output: bool) -> None:
     replacements = {
         "export": "Use `biosimulant labs package [lab] --out <path>`.",
+        "release": PUSH_REPLACEMENT,
+        "publish": PUSH_REPLACEMENT,
     }
     payload = {
         "error": "command_removed",
@@ -614,22 +624,6 @@ def _populate_labs_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentP
     package_parser.add_argument("--registry-url", default=None)
     package_parser.add_argument("--json", action="store_true", dest="json_output")
 
-    release_parser = subparsers.add_parser("release", help="Validate, build, and publish lab release manifests")
-    release_subparsers = release_parser.add_subparsers(dest="release_command", required=True)
-    release_validate_parser = release_subparsers.add_parser("validate", help="Validate a lab release manifest")
-    release_validate_parser.add_argument("manifest", type=Path)
-    release_validate_parser.add_argument("--json", action="store_true", dest="json_output")
-    release_build_parser = release_subparsers.add_parser("build", help="Build packages from a lab release manifest")
-    release_build_parser.add_argument("manifest", type=Path)
-    release_build_parser.add_argument("--out", type=Path, default=Path("dist/biosimulant-packages"))
-    release_build_parser.add_argument("--json", action="store_true", dest="json_output")
-    release_publish_parser = release_subparsers.add_parser("publish", help="Publish a lab release manifest")
-    release_publish_parser.add_argument("compatibility_args", nargs=argparse.REMAINDER)
-    release_publish_parser.set_defaults(canonical_command_path="labs release publish")
-    release_ci_parser = release_subparsers.add_parser("ci", help="Run lab release CI")
-    release_ci_parser.add_argument("compatibility_args", nargs=argparse.REMAINDER)
-    release_ci_parser.set_defaults(canonical_command_path="labs release ci")
-
     search_parser = subparsers.add_parser("search", help="Search public registry labs")
     search_parser.add_argument("query", nargs="?")
     search_parser.add_argument("--page", type=int, default=1)
@@ -643,10 +637,12 @@ def _populate_labs_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentP
     info_parser.add_argument("--registry-url", default=None)
     info_parser.add_argument("--json", action="store_true", dest="json_output")
 
-    versions_parser = subparsers.add_parser("versions", help="List public registry versions for a lab")
+    versions_parser = subparsers.add_parser("versions", help="List a lab's saved revisions")
     versions_parser.add_argument("reference")
-    versions_parser.add_argument("--page", type=int, default=1)
+    versions_parser.add_argument("--page", type=int, default=1, help="Legacy registries only")
     versions_parser.add_argument("--page-size", type=int, default=20)
+    versions_parser.add_argument("--line", default="main", help="main (default) or all lines")
+    versions_parser.add_argument("--cursor", default=None)
     versions_parser.add_argument("--registry-url", default=None)
     versions_parser.add_argument("--json", action="store_true", dest="json_output")
 
@@ -685,7 +681,7 @@ def _populate_labs_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentP
     inspect_owned_parser.add_argument("--root", type=Path, default=Path("."))
     inspect_owned_parser.add_argument("--json", action="store_true", dest="json_output")
 
-    for name in ("import", "open", "publish", "sync-status"):
+    for name in ("import", "open", "push", "sync-status"):
         _add_compatibility_subcommand(subparsers, name, f"labs {name}")
 
     _enable_path_completers(parser)
@@ -693,8 +689,8 @@ def _populate_labs_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentP
 
 
 def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
-    if argv and argv[0] == "export":
-        _removed_labs_command_or_exit("export", prog=prog, json_output="--json" in argv)
+    if argv and argv[0] in {"export", "release", "publish"}:
+        _removed_labs_command_or_exit(argv[0], prog=prog, json_output="--json" in argv)
 
     parser = _build_labs_parser(prog=prog)
     _autocomplete(parser)
@@ -806,15 +802,6 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
             )
             _print_lab_package_result(payload, json_output=args.json_output)
             return
-        if args.command == "release":
-            if args.release_command == "validate":
-                manifest = validate_package_repo(args.manifest)
-                _print_package_repo_validation_success(manifest, json_output=args.json_output)
-                return
-            if args.release_command == "build":
-                built = build_package_repo(args.manifest, args.out)
-                _print_package_repo_build_success(built, json_output=args.json_output)
-                return
         if args.command == "search":
             payload = {
                 "command": "labs.search",
@@ -848,6 +835,8 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
                     args.reference,
                     page=args.page,
                     page_size=args.page_size,
+                    line=args.line,
+                    cursor=args.cursor,
                 ),
             }
             _print_registry_result(payload, json_output=args.json_output)
@@ -1092,6 +1081,18 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
 
 
 def _main_packages(argv: list[str], *, prog: str = "biosimulant packages") -> None:
+    if argv and argv[0] in {"publish", "ci"}:
+        payload = {
+            "error": "command_removed",
+            "command": f"packages {argv[0]}",
+            "replacement": PUSH_REPLACEMENT,
+        }
+        if "--json" in argv:
+            print(json_dumps(payload), file=sys.stderr)
+        else:
+            print(f"Command removed: {prog} {argv[0]}", file=sys.stderr)
+            print(PUSH_REPLACEMENT, file=sys.stderr)
+        raise SystemExit(2)
     parser = argparse.ArgumentParser(
         prog=prog,
         description="Validate/build package repositories and run local package archives.",
@@ -1113,7 +1114,7 @@ def _main_packages(argv: list[str], *, prog: str = "biosimulant packages") -> No
     run_parser.add_argument("--dependency-root", type=Path, default=None)
     run_parser.add_argument("--json", action="store_true", dest="json_output")
 
-    for name in ("preview", "import", "export-model", "export-lab", "publish", "ci"):
+    for name in ("preview", "import", "export-model", "export-lab"):
         _add_compatibility_subcommand(subparsers, name, f"packages {name}")
 
     args = parser.parse_args(argv)
@@ -1507,7 +1508,7 @@ def _download_registry_artifact(
     package_name: str,
     version: str,
 ) -> bytes:
-    if getattr(client, "_v1", False):
+    if getattr(client, "_v1", False) or is_revision_ref(version):
         return client.download_package(
             str(artifact.get("id") or ""),
             package_name=package_name,
@@ -1898,7 +1899,7 @@ def _print_lab_validation_success(package_file: Path, result: Any, *, json_outpu
 
 def _print_package_repo_validation_success(manifest: Any, *, json_output: bool) -> None:
     payload = {
-        "command": "labs.release.validate",
+        "command": "packages.validate",
         "manifest": str(manifest.path),
         "valid": True,
         "package_count": len(manifest.packages),
@@ -1924,7 +1925,7 @@ def _print_package_repo_validation_success(manifest: Any, *, json_output: bool) 
 
 
 def _print_package_repo_build_success(built: list[dict[str, Any]], *, json_output: bool) -> None:
-    payload = {"command": "labs.release.build", "built": built}
+    payload = {"command": "packages.build", "built": built}
     if json_output:
         print(json_dumps(payload))
         return

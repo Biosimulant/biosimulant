@@ -582,6 +582,8 @@ def export_lab_package(
                 source_manifest,
                 package_name_override=package_name,
                 version_override=version,
+                source_path=source_path,
+                allow_default_identity=True,
             )
             output_path = source_path / "dist" / (
                 f"{_package_slug(source_package)}-{source_version}.bsilab"
@@ -601,10 +603,14 @@ def export_lab_package(
                 source=source,
             )
     manifest, entries = _collect_lab_entries(source_path)
+    # Identity comes from the Lab and the revision it is saved as; lab.yaml
+    # package/version are optional and default for the archive file name.
     package_name, version = _validate_lab_release_identity(
         manifest,
         package_name_override=package_name,
         version_override=version,
+        source_path=source_path,
+        allow_default_identity=True,
     )
     logical_sha256 = _logical_hash(entries)
     package_yaml = _build_package_yaml(
@@ -1616,8 +1622,8 @@ def _prepare_lab_loaded_package(
                 )
             )
         return LabPackageRuntime(
-            package=str(loaded.package_yaml["package"]),
-            version=str(loaded.package_yaml["version"]),
+            package=str(loaded.package_yaml.get("package") or ""),
+            version=str(loaded.package_yaml.get("version") or ""),
             world=world,
             manifest=parsed_lab,
             lab_path=loaded.payload_root / "lab.yaml",
@@ -1715,8 +1721,8 @@ def _prepare_lab_loaded_package(
             )
         )
     return LabPackageRuntime(
-        package=str(loaded.package_yaml["package"]),
-        version=str(loaded.package_yaml["version"]),
+        package=str(loaded.package_yaml.get("package") or ""),
+        version=str(loaded.package_yaml.get("version") or ""),
         world=world,
         manifest=parsed_lab,
         lab_path=loaded.payload_root / "lab.yaml",
@@ -2005,6 +2011,23 @@ def _validate_model_manifest(manifest: Mapping[str, Any]) -> None:
         raise PackageError(f"Invalid port compatibility declaration in model.yaml: {details}")
 
 
+def lab_child_reference(entry: Mapping[str, Any]) -> tuple[str, str] | None:
+    """Return ``(lab, revision)`` for a Hub-backed lab child, else ``None``.
+
+    Children name a Hub Lab with ``lab`` + ``revision`` (``r<N>``, a revision
+    id, or a legacy SemVer). The older ``package`` + ``version`` keys are still
+    read.
+    """
+
+    package = entry.get("lab", entry.get("package"))
+    version = entry.get("revision", entry.get("version"))
+    if package is None and version is None:
+        return None
+    if not isinstance(package, str) or not package.strip() or not isinstance(version, str) or not version.strip():
+        raise PackageError("Hub-backed lab children require lab and an exact revision")
+    return package.strip(), version.strip()
+
+
 def _package_children(manifest: Mapping[str, Any]) -> list[tuple[str, str]]:
     children = manifest.get("children")
     if not isinstance(children, list):
@@ -2013,37 +2036,78 @@ def _package_children(manifest: Mapping[str, Any]) -> list[tuple[str, str]]:
     for entry in children:
         if not isinstance(entry, Mapping):
             continue
-        package = entry.get("package")
-        version = entry.get("version")
-        if package is None and version is None:
-            continue
-        if not isinstance(package, str) or not package.strip() or not isinstance(version, str) or not version.strip():
-            raise PackageError("Package-backed lab children require package and exact version")
-        references.append((package.strip(), version.strip()))
+        reference = lab_child_reference(entry)
+        if reference is not None:
+            references.append(reference)
     return references
+
+
+LOCK_VERSION = 2
+
+
+def parse_lab_lock(value: Any, *, label: str) -> dict[tuple[str, str], str]:
+    """Parse a ``biosimulant.lock`` mapping into ``{(lab, revision): sha256}``.
+
+    Version 2 (written now)::
+
+        lock_version: 2
+        entries:
+          - {lab: ns/name, revision: r12, sha256: <hex>}
+
+    Version 1 (read only)::
+
+        lock_version: 1
+        dependencies:
+          - {package: ns/name, version: 1.2.0, artifact_sha256: <hex>}
+    """
+
+    if not isinstance(value, Mapping) or value.get("lock_version") not in (1, 2):
+        raise PackageError(f"{label} must declare lock_version: 2 (or legacy 1)")
+    if value.get("lock_version") == 2:
+        items, keys, list_key = value.get("entries"), ("lab", "revision", "sha256"), "entries"
+    else:
+        items, keys, list_key = (
+            value.get("dependencies"),
+            ("package", "version", "artifact_sha256"),
+            "dependencies",
+        )
+    if not isinstance(items, list):
+        raise PackageError(f"{label} must contain an {list_key} list")
+    entries: dict[tuple[str, str], str] = {}
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise PackageError(f"{label} contains an invalid lock entry")
+        lab, revision, sha256 = (item.get(key) for key in keys)
+        if not all(isinstance(part, str) and part.strip() for part in (lab, revision, sha256)):
+            raise PackageError(f"{label} lock entries require {', '.join(keys)}")
+        key = (str(lab).strip(), str(revision).strip())
+        if key in entries:
+            raise PackageError(f"{label} contains duplicate lock entry {key[0]}@{key[1]}")
+        entries[key] = str(sha256).strip().lower()
+    return entries
+
+
+def lab_lock_document(entries: Mapping[tuple[str, str], str]) -> dict[str, Any]:
+    """Build a version 2 lock document from ``{(lab, revision): sha256}``."""
+
+    return {
+        "lock_version": LOCK_VERSION,
+        "entries": [
+            {"lab": lab, "revision": revision, "sha256": sha256}
+            for (lab, revision), sha256 in sorted(entries.items())
+        ],
+    }
 
 
 def _validate_lab_lock(manifest: Mapping[str, Any], value: Any, *, label: str) -> None:
     references = _package_children(manifest)
     if not references:
         return
-    if not isinstance(value, Mapping) or value.get("lock_version") != 1:
-        raise PackageError(f"{label} must declare lock_version: 1 for package-backed children")
-    dependencies = value.get("dependencies")
-    if not isinstance(dependencies, list):
-        raise PackageError(f"{label} must contain a dependencies list")
-    locked: set[tuple[str, str]] = set()
-    for entry in dependencies:
-        if not isinstance(entry, Mapping):
-            raise PackageError(f"{label} contains an invalid dependency entry")
-        package, version, sha256 = entry.get("package"), entry.get("version"), entry.get("artifact_sha256")
-        if not all(isinstance(item, str) and item.strip() for item in (package, version, sha256)):
-            raise PackageError(f"{label} dependency entries require package, version, and artifact_sha256")
-        locked.add((package.strip(), version.strip()))
+    locked = set(parse_lab_lock(value, label=label))
     missing = sorted(set(references) - locked)
     if missing:
         joined = ", ".join(f"{package}@{version}" for package, version in missing)
-        raise PackageError(f"{label} is missing package locks for {joined}")
+        raise PackageError(f"{label} is missing locks for {joined}")
 
 
 def _validate_lab_lock_for_dir(manifest: Mapping[str, Any], lab_dir: Path) -> None:
@@ -2127,14 +2191,16 @@ def _validate_lab_manifest(manifest: Mapping[str, Any]) -> None:
             if entry.get("lab_id") is not None:
                 raise PackageError(f"Lab child '{alias}' must not use lab_id")
             has_path_ref = isinstance(entry.get("path"), str)
-            has_package_key = entry.get("package") is not None or entry.get("version") is not None
-            has_package_ref = isinstance(entry.get("package"), str) and isinstance(entry.get("version"), str)
+            hub_lab = entry.get("lab", entry.get("package"))
+            hub_revision = entry.get("revision", entry.get("version"))
+            has_package_key = hub_lab is not None or hub_revision is not None
+            has_package_ref = isinstance(hub_lab, str) and isinstance(hub_revision, str)
             if has_package_key and not has_package_ref:
-                raise PackageError(f"Lab child '{alias}' must use path references only or package and version together")
+                raise PackageError(f"Lab child '{alias}' must use path references only or lab and revision together")
             if has_path_ref and has_package_ref:
-                raise PackageError(f"Lab child '{alias}' must use either path or package/version, not both")
+                raise PackageError(f"Lab child '{alias}' must use either path or lab/revision, not both")
             if not has_path_ref and not has_package_ref:
-                raise PackageError(f"Lab child '{alias}' must use a path reference or package/version reference")
+                raise PackageError(f"Lab child '{alias}' must use a path reference or lab/revision reference")
 
     wiring = manifest.get("wiring")
     if not isinstance(wiring, list):

@@ -261,7 +261,7 @@ runtime:
         assert "Biosimulant package validation failed." in captured.err
         assert "not a zip" in captured.err.lower() or "file is not a zip file" in captured.err.lower()
 
-    def test_labs_release_build_human_output(self, tmp_path, capsys):
+    def test_packages_build_human_output(self, tmp_path, capsys):
         lab_dir = tmp_path / "pkg-lab"
         with patch("sys.argv", ["biosim", "labs", "init", str(lab_dir), "--name", "Pkg Lab"]):
             main()
@@ -282,11 +282,9 @@ packages:
             encoding="utf-8",
         )
 
-        with patch(
-            "sys.argv",
-            ["biosim", "labs", "release", "build", str(manifest), "--out", str(tmp_path / "dist")],
-        ):
-            main()
+        from biosim.__main__ import _main_packages
+
+        _main_packages(["build", str(manifest), "--out", str(tmp_path / "dist")])
 
         captured = capsys.readouterr()
         assert "Biosimulant package manifest build succeeded." in captured.out

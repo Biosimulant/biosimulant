@@ -47,11 +47,12 @@ biosimulant labs package ./my-lab --out dist
 Local workspace identity is stored in `.biosimulant/lab.json`; `lab.yaml`
 remains the portable lab manifest embedded in exported `.bsilab` files.
 
-Build all packages declared in a package repository manifest:
+Save a lab as a new revision of a registry lab (`labs release`, `labs publish`
+and `packages publish|ci` were removed; there is no separate publish step):
 
 ```bash
-biosimulant labs release validate biosimulant-packages.yaml
-biosimulant labs release build biosimulant-packages.yaml --out dist/biosimulant-packages
+biosimulant labs push ./my-lab owner/lab-name -m "Tune parameters"
+biosimulant labs versions owner/lab-name
 ```
 
 Discover and pull public registry labs:
@@ -134,7 +135,8 @@ packages:
     visibility: public
 ```
 
-`labs release validate` checks the manifest shape, package identity, SemVer versions,
+The package repository manifest (validated and built by the
+`biosim.package_repo` Python API) checks the manifest shape, package identity, SemVer versions,
 source paths, package type, dependency pins, embedded lab/model paths, and archive
 compatibility by building into a temporary directory.
 

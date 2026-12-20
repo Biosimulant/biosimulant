@@ -85,7 +85,7 @@ def test_completion_parser_exposes_nested_labs_commands() -> None:
         "labs", "run", "--no-install-deps", "--dependency-root", "state", "--json"
     ])
     package_args = parser.parse_args(["labs", "package", "--out", "dist"])
-    release_args = parser.parse_args(["labs", "release", "validate", "manifest.yaml"])
+    versions_args = parser.parse_args(["labs", "versions", "demo/lab", "--line", "all"])
 
     assert run_args.command == "run"
     assert run_args.no_install_deps is True
@@ -93,8 +93,8 @@ def test_completion_parser_exposes_nested_labs_commands() -> None:
     assert run_args.json_output is True
     assert package_args.command == "package"
     assert package_args.out == Path("dist")
-    assert release_args.command == "release"
-    assert release_args.release_command == "validate"
+    assert versions_args.command == "versions"
+    assert versions_args.line == "all"
 
 
 def test_completion_env_and_top_level_completer(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from biosim.__about__ import __version__
-from biosim.__main__ import main
+from biosim.__main__ import _main_packages, main
 from biosim.pack import validate_package
 from biosim.workspace import create_lab
 from tests.test_pack import _write_lab, _write_lab_release_identity
@@ -133,10 +133,9 @@ def test_identity_free_labs_validate_run_serve_and_package_with_flags(
     assert serve_lab.call_args.args == (lab_dir.resolve(),)
     assert serve_lab.call_args.kwargs["open_browser"] is True
 
-    with pytest.raises(SystemExit) as exc_info:
-        main(["labs", "package", str(lab_dir)], prog="biosimulant")
-    assert exc_info.value.code == 1
-    assert "pass --package" in capsys.readouterr().err
+    main(["labs", "package", str(lab_dir), "--json"], prog="biosimulant")
+    package_payload = json.loads(capsys.readouterr().out)
+    assert Path(package_payload["package_file"]).name == "local__identity-free-lab-0.1.0.bsilab"
 
     main(
         [
@@ -159,7 +158,7 @@ def test_identity_free_labs_validate_run_serve_and_package_with_flags(
     assert Path(package_payload["package_file"]).is_file()
 
 
-def test_labs_release_validate_build_and_run_repo_manifest(tmp_path: Path, capsys) -> None:
+def test_packages_validate_build_and_run_repo_manifest(tmp_path: Path, capsys) -> None:
     lab_dir = tmp_path / "lab"
     main(["labs", "init", str(lab_dir), "--name", "Package Lab"], prog="biosimulant")
     capsys.readouterr()
@@ -183,16 +182,13 @@ packages:
         encoding="utf-8",
     )
 
-    main(["labs", "release", "validate", str(manifest), "--json"], prog="biosimulant")
+    _main_packages(["validate", str(manifest), "--json"])
     validate_payload = json.loads(capsys.readouterr().out)
     assert validate_payload["valid"] is True
     assert validate_payload["package_count"] == 1
 
     out_dir = tmp_path / "dist" / "packages"
-    main(
-        ["labs", "release", "build", str(manifest), "--out", str(out_dir), "--json"],
-        prog="biosimulant",
-    )
+    _main_packages(["build", str(manifest), "--out", str(out_dir), "--json"])
     build_payload = json.loads(capsys.readouterr().out)
     built_path = Path(build_payload["built"][0]["path"])
     assert built_path.name == "demo__package-lab-1.0.0.bsilab"
@@ -207,7 +203,7 @@ packages:
     assert run_payload["modules"][0]["alias"] == "hello"
 
 
-def test_labs_release_manifest_supplies_identity_for_identity_free_lab(
+def test_packages_manifest_supplies_identity_for_identity_free_lab(
     tmp_path: Path,
     capsys,
 ) -> None:
@@ -230,15 +226,12 @@ packages:
         encoding="utf-8",
     )
 
-    main(["labs", "release", "validate", str(manifest), "--json"], prog="biosimulant")
+    _main_packages(["validate", str(manifest), "--json"])
     validate_payload = json.loads(capsys.readouterr().out)
     assert validate_payload["valid"] is True
     assert validate_payload["packages"][0]["package"] == "demo/identity-free-lab"
 
-    main(
-        ["labs", "release", "build", str(manifest), "--out", str(tmp_path / "dist"), "--json"],
-        prog="biosimulant",
-    )
+    _main_packages(["build", str(manifest), "--out", str(tmp_path / "dist"), "--json"])
     build_payload = json.loads(capsys.readouterr().out)
     built_path = Path(build_payload["built"][0]["path"])
     assert built_path.name == "demo__identity-free-lab-1.0.0.bsilab"
@@ -250,10 +243,7 @@ def test_package_archive_validate_under_labs(tmp_path: Path, capsys) -> None:
     main(["labs", "init", str(lab_dir), "--name", "Archive Lab"], prog="biosimulant")
     capsys.readouterr()
     _write_lab_release_identity(lab_dir, "demo/archive-lab", "1.0.0")
-    main(
-        ["labs", "release", "build", _write_single_package_manifest(tmp_path, lab_dir), "--json"],
-        prog="biosimulant",
-    )
+    _main_packages(["build", _write_single_package_manifest(tmp_path, lab_dir), "--json"])
     built_path = Path(json.loads(capsys.readouterr().out)["built"][0]["path"])
 
     main(["labs", "validate", str(built_path), "--json"], prog="biosimulant")

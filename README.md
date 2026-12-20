@@ -179,17 +179,20 @@ package helpers remain Python APIs, but the public CLI object is the lab.
 Common commands:
 
 ```bash
-# Validate and build a package repository manifest
-biosimulant labs release validate biosimulant-packages.yaml
-biosimulant labs release build biosimulant-packages.yaml --out dist/biosimulant-packages
-
 # Build a self-contained lab package (.bsilab)
 biosimulant labs package path/to/lab --out dist
 
-# Discover and pull public registry labs
+# Save a local lab as a new revision of a registry lab (no publish step;
+# the lab's visibility decides who can see it)
+biosimulant labs push path/to/lab owner/lab-name -m "Tune parameters"
+
+# Discover and pull registry labs; refs are owner/lab-name (latest),
+# owner/lab-name@r12 (revision 12), owner/lab-name@<revision id prefix>,
+# or a legacy release such as owner/lab-name@1.0.0
 biosimulant labs search immune
-biosimulant labs info owner/lab-name@1.0.0
-biosimulant labs pull owner/lab-name@1.0.0 --target ./labs/lab-name
+biosimulant labs versions owner/lab-name
+biosimulant labs info owner/lab-name@r12
+biosimulant labs pull owner/lab-name@r12 --target ./labs/lab-name
 
 # Validate or run a lab source tree or .bsilab
 biosimulant labs validate path/to/lab

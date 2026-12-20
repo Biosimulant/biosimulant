@@ -59,7 +59,7 @@ def software_identity(loaded) -> dict[str, Any]:
         manifest = yaml.safe_load(path.read_text()) or {}
         if (manifest.get("runtime") or {}).get("environment"):
             raise PackageError("This Lab declares a hosted base/source/lock environment; prepare a verified portable Lab before local server execution.")
-        if any(child.get("package") for child in manifest.get("children", []) if isinstance(child, dict)):
+        if any((child.get("package") or child.get("lab")) for child in manifest.get("children", []) if isinstance(child, dict)):
             raise PackageError("Vendor package-backed child Labs before server preparation; use labs package --vendor-dependencies.")
     require_supported_environment(loaded.manifest)
     setup = plan_for_directory(loaded.payload_root)

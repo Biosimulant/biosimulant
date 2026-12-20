@@ -11,6 +11,7 @@ from biosim import registry
 from biosim.registry import (
     PublicRegistryClient,
     RegistryError,
+    RegistryNotFoundError,
     cached_lab_destination_for_reference,
     lab_cache_dir,
     lab_destination_for_reference,
@@ -122,6 +123,20 @@ def test_lab_info_and_versions_handle_package_and_lab_refs(monkeypatch) -> None:
         or {"items": []},
     )
     assert client.lab_versions("demo/immune", page=3, page_size=4) == {"items": []}
+    assert calls[-1] == (
+        "GET",
+        "/labs/lab-1/revisions",
+        [("line", "main"), ("limit", 4), ("cursor", None)],
+    )
+
+    def no_revisions(method, path, params=None):
+        calls.append((method, path, params))
+        if path.endswith("/revisions"):
+            raise RegistryNotFoundError("not found")
+        return {"items": ["legacy"]}
+
+    monkeypatch.setattr(client, "_json", no_revisions)
+    assert client.lab_versions("demo/immune", page=3, page_size=4) == {"items": ["legacy"]}
     assert calls[-1] == (
         "GET",
         "/labs/lab-1/versions",
