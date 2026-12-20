@@ -313,11 +313,21 @@ class PublicRegistryClient:
 
         self._ensure_discovered()
         namespace, name = lab.split("/", 1)
-        payload = self._json(
-            "GET",
-            f"/labs/{quote(namespace, safe='')}/{quote(name, safe='')}/revisions/"
-            f"{quote(revision, safe='')}",
-        )
+        try:
+            payload = self._json(
+                "GET",
+                f"/labs/{quote(namespace, safe='')}/{quote(name, safe='')}/revisions/"
+                f"{quote(revision, safe='')}",
+            )
+        except RegistryNotFoundError:
+            if not self._v1:
+                raise
+            # Registries that resolve revisions through the package route.
+            payload = self._json(
+                "GET",
+                f"/packages/{quote(namespace, safe='')}/{quote(name, safe='')}/"
+                f"{quote(revision, safe='')}",
+            )
         payload.setdefault("package_type", "lab")
         payload.setdefault("revision", revision)
         return payload
@@ -325,12 +335,22 @@ class PublicRegistryClient:
     def download_revision(self, lab: str, revision: str) -> bytes:
         self._ensure_discovered()
         namespace, name = lab.split("/", 1)
-        return self._bytes(
-            "GET",
-            f"/labs/{quote(namespace, safe='')}/{quote(name, safe='')}/revisions/"
-            f"{quote(revision, safe='')}/download",
-            accept=REGISTRY_PACKAGE_ACCEPT,
-        )
+        try:
+            return self._bytes(
+                "GET",
+                f"/labs/{quote(namespace, safe='')}/{quote(name, safe='')}/revisions/"
+                f"{quote(revision, safe='')}/download",
+                accept=REGISTRY_PACKAGE_ACCEPT,
+            )
+        except RegistryNotFoundError:
+            if not self._v1:
+                raise
+            return self._bytes(
+                "GET",
+                f"/packages/{quote(namespace, safe='')}/{quote(name, safe='')}/"
+                f"{quote(revision, safe='')}/download",
+                accept=REGISTRY_PACKAGE_ACCEPT,
+            )
 
     def get_lab(self, lab_id: str) -> dict[str, Any]:
         self._ensure_discovered()

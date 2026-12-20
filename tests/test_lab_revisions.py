@@ -20,6 +20,7 @@ from biosim.pack import (
 from biosim.registry import (
     PublicRegistryClient,
     RegistryError,
+    RegistryNotFoundError,
     is_revision_ref,
     parse_package_reference,
     reference_version_kind,
@@ -162,6 +163,23 @@ def test_registry_resolves_and_downloads_revisions(monkeypatch) -> None:
         "GET",
         "https://registry.test/api/registry/v1/labs/demo/lab/revisions/deadbeef/download",
     )
+
+
+def test_revision_resolve_falls_back_to_package_route(monkeypatch) -> None:
+    client = PublicRegistryClient("https://registry.test/api/registry/v1", token="t")
+    calls: list[str] = []
+
+    def fake_request(method, url, **kwargs):
+        calls.append(url)
+        if "/labs/" in url:
+            raise RegistryNotFoundError("missing")
+        return b"zip" if url.endswith("/download") else json.dumps({"sha256": SHA}).encode()
+
+    monkeypatch.setattr(client, "_request_bytes", fake_request)
+    assert client.resolve_revision("demo/lab", "r3")["sha256"] == SHA
+    assert calls[-1].endswith("/packages/demo/lab/r3")
+    assert client.download_revision("demo/lab", "r3") == b"zip"
+    assert calls[-1].endswith("/packages/demo/lab/r3/download")
 
 
 def test_push_revision_posts_multipart_bundle(tmp_path: Path, monkeypatch) -> None:
