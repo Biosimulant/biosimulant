@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- App file checks (`biosimulant labs app validate` and Studio) say what is wrong in
+  plain words, and what to do about it. Fields and files reported are unchanged.
+
 ## [0.0.47] - 2026-12-20
 
 ### Changed

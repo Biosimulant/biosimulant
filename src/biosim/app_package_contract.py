@@ -179,28 +179,28 @@ def svg_problems(payload: bytes) -> list[str]:
     text = payload.decode("utf-8", errors="replace")
     lowered = text.lower()
     if "<!doctype" in lowered or "<!entity" in lowered:
-        return ["SVG logos cannot declare a DOCTYPE or entities"]
+        return ["We can't use this logo safely because it declares a DOCTYPE or entities. Save it as a plain SVG, or use a PNG."]
     try:
         root = ElementTree.fromstring(payload)
     except ElementTree.ParseError:
-        return ["The logo is not a valid SVG file"]
+        return ["We can't open this logo. Save it again as an SVG, or use a PNG."]
     if not root.tag.lower().endswith("svg"):
-        return ["The logo is not an SVG image"]
+        return ["This logo isn't really an SVG. Save it again as an SVG, or use a PNG."]
     problems = []
     for element in root.iter():
         tag = element.tag.rsplit("}", 1)[-1].lower()
         if tag in _SVG_FORBIDDEN_TAGS:
-            problems.append(f"SVG logos cannot contain <{tag}>")
+            problems.append(f"We can't use this logo safely because it contains <{tag}>. Save it as a plain SVG, or use a PNG.")
         for name, value in element.attrib.items():
             local = name.rsplit("}", 1)[-1].lower()
             if local.startswith("on"):
-                problems.append(f"SVG logos cannot use the {local} attribute")
+                problems.append(f"We can't use this logo safely because it uses {local}. Save it as a plain SVG, or use a PNG.")
             if local == "href" and not (value.startswith("#") or value.startswith("data:image/")):
-                problems.append("SVG logos can only link to their own elements")
+                problems.append("We can't use this logo safely because it links to something outside the file. Save it as a plain SVG, or use a PNG.")
             if "url(" in value.lower() and "url(#" not in value.lower().replace(" ", ""):
-                problems.append("SVG logos cannot load outside resources")
+                problems.append("We can't use this logo safely because it loads something from outside the file. Save it as a plain SVG, or use a PNG.")
         if tag == "style" and element.text and ("@import" in element.text or "url(" in element.text):
-            problems.append("SVG logos cannot load outside resources")
+            problems.append("We can't use this logo safely because it loads something from outside the file. Save it as a plain SVG, or use a PNG.")
     return sorted(set(problems))
 
 
@@ -218,16 +218,16 @@ def _file_field(
         return None
     path = _lab_path(slug, value)
     if path is None:
-        problems.add(field, f"{field} must be a file inside apps/{slug}/")
+        problems.add(field, f"The {field} must be a file in apps/{slug}/.")
         return None
     if path not in sizes:
-        problems.add(field, f"{field} names {value}, which is not in apps/{slug}/")
+        problems.add(field, f"We can't find the {field} file {value}. Add it again.")
         return None
     if not path.lower().endswith(types):
-        problems.add(field, f"{field} must be one of: {', '.join(types)}")
+        problems.add(field, f"The {field} has to be one of these: {', '.join(types)}.")
         return None
     if sizes[path] > maximum:
-        problems.add(field, f"{field} is larger than {maximum // 1024} KB")
+        problems.add(field, f"The {field} file is too big. Keep it under {maximum // 1024} KB.")
         return None
     return value
 
@@ -241,30 +241,30 @@ def _input_entry(
     if isinstance(entry, str):
         entry = {"name": entry}
     if not isinstance(entry, Mapping):
-        problems.add(field, "Each input is a name or a mapping with a name")
+        problems.add(field, "Each input needs a name.")
         return None
     unknown = sorted(set(entry) - _INPUT_FIELDS)
     if unknown:
-        problems.add(f"{field}.{unknown[0]}", f"Unknown input setting: {unknown[0]}")
+        problems.add(f"{field}.{unknown[0]}", f'We don\'t know the setting "{unknown[0]}". Check the spelling or remove it.')
     name = entry.get("name")
     if not isinstance(name, str) or name not in ports:
         problems.add(
             f"{field}.name",
-            f"Input {name!r} is not declared in lab.yaml io.inputs",
+            f'This Lab has no input called "{name}".',
             input=str(name),
         )
         return None
     port = ports[name]
     kind = _kind(port)
     if kind not in WIDGETS:
-        problems.add(field, f"Input {name} has a type apps cannot show ({kind})", input=name)
+        problems.add(field, f'Apps can\'t show "{name}" (its type is {kind}). Set its value yourself, or hide it.', input=name)
         return None
     result: dict[str, Any] = {"name": name}
     for key, limit in (("label", 60), ("help", 280)):
         if key in entry:
             value = _text(entry[key], minimum=1, maximum=limit)
             if value is None:
-                problems.add(f"{field}.{key}", f"{key} must be text up to {limit} characters", input=name)
+                problems.add(f"{field}.{key}", f"The {key} is empty or too long. Keep it to {limit} characters.", input=name)
             else:
                 result[key] = value
     widget = entry.get("widget")
@@ -272,7 +272,7 @@ def _input_entry(
         if widget not in WIDGETS[kind]:
             problems.add(
                 f"{field}.widget",
-                f"Input {name} can use: {', '.join(WIDGETS[kind])}",
+                f'"{name}" can be shown as: {", ".join(WIDGETS[kind])}.',
                 input=name,
             )
         else:
@@ -287,34 +287,34 @@ def _input_entry(
             continue
         value = entry[key]
         if kind not in {"number", "integer"} or not _number(value):
-            problems.add(f"{field}.{key}", f"{key} needs a number input", input=name)
+            problems.add(f"{field}.{key}", f"The {key} has to be a number, and only works for number inputs.", input=name)
             continue
         if key == "step" and value <= 0:
-            problems.add(f"{field}.step", "step must be positive", input=name)
+            problems.add(f"{field}.step", "The step has to be more than 0.", input=name)
             continue
         if key != "step" and ((low is not None and value < low) or (high is not None and value > high)):
             problems.add(
                 f"{field}.{key}",
-                f"{key} for {name} must stay within the Lab's range",
+                f'The {key} for "{name}" goes past what the Lab allows.',
                 input=name,
             )
             continue
         result[key] = value
     if "min" in result and "max" in result and result["min"] > result["max"]:
-        problems.add(f"{field}.min", f"min is above max for {name}", input=name)
+        problems.add(f"{field}.min", f'The lowest value for "{name}" is higher than the highest.', input=name)
     if result.get("widget") == "slider" and (
         result.get("min", low) is None or result.get("max", high) is None
     ):
-        problems.add(f"{field}.widget", f"A slider for {name} needs min and max", input=name)
+        problems.add(f"{field}.widget", f'Set a lowest and highest value for the "{name}" slider.', input=name)
     if "options" in entry:
         options = entry["options"]
         allowed = port.get("allowed_values")
         if not isinstance(options, list) or not options:
-            problems.add(f"{field}.options", "options must be a non-empty list", input=name)
+            problems.add(f"{field}.options", "Add at least one choice.", input=name)
         elif isinstance(allowed, list) and any(option not in allowed for option in options):
             problems.add(
                 f"{field}.options",
-                f"options for {name} must come from the Lab's allowed values",
+                f'The Lab doesn\'t allow some of the choices for "{name}".',
                 input=name,
             )
         else:
@@ -322,7 +322,7 @@ def _input_entry(
     if result.get("widget") == "select" and not (
         result.get("options") or isinstance(port.get("allowed_values"), list)
     ):
-        problems.add(f"{field}.widget", f"A select for {name} needs options", input=name)
+        problems.add(f"{field}.widget", f'Add some choices for "{name}".', input=name)
     return result
 
 
@@ -332,27 +332,27 @@ def _inputs(problems: _Problems, raw: Any, ports: Mapping[str, Mapping[str, Any]
     if raw is None:
         raw = {}
     if not isinstance(raw, Mapping):
-        problems.add("inputs", "inputs must be a mapping with groups and fixed")
+        problems.add("inputs", "The inputs part of the app file is written wrong. It should have groups and fixed.")
         return groups, fixed
     unknown = sorted(set(raw) - {"groups", "fixed"})
     if unknown:
-        problems.add(f"inputs.{unknown[0]}", f"Unknown inputs setting: {unknown[0]}")
+        problems.add(f"inputs.{unknown[0]}", f'We don\'t know the setting "{unknown[0]}". Check the spelling or remove it.')
     seen: set[str] = set()
     raw_groups = raw.get("groups") or []
     if not isinstance(raw_groups, list) or len(raw_groups) > MAX_GROUPS:
-        problems.add("inputs.groups", f"inputs.groups must be a list of up to {MAX_GROUPS} groups")
+        problems.add("inputs.groups", f"The app can have up to {MAX_GROUPS} groups of inputs, written as a list.")
         raw_groups = []
     for index, group in enumerate(raw_groups):
         field = f"inputs.groups[{index}]"
         if not isinstance(group, Mapping):
-            problems.add(field, "Each group is a mapping with a title and inputs")
+            problems.add(field, "Each group needs a title and some inputs.")
             continue
         title = _text(group.get("title"), minimum=1, maximum=60)
         if title is None:
-            problems.add(f"{field}.title", "Each group needs a title up to 60 characters")
+            problems.add(f"{field}.title", "Give each group a title, up to 60 characters.")
         display = group.get("display", "open")
         if display not in DISPLAYS:
-            problems.add(f"{field}.display", f"display must be one of: {', '.join(DISPLAYS)}")
+            problems.add(f"{field}.display", f"A group can be: {', '.join(DISPLAYS)}.")
             display = "open"
         entries = []
         for position, entry in enumerate(group.get("inputs") or []):
@@ -362,42 +362,42 @@ def _inputs(problems: _Problems, raw: Any, ports: Mapping[str, Mapping[str, Any]
             if item["name"] in seen:
                 problems.add(
                     f"{field}.inputs[{position}]",
-                    f"Input {item['name']} is listed twice",
+                    f'"{item["name"]}" is there twice. Remove one.',
                     input=item["name"],
                 )
                 continue
             seen.add(item["name"])
             entries.append(item)
         if not entries:
-            problems.add(f"{field}.inputs", "Each group needs at least one input")
+            problems.add(f"{field}.inputs", "This group is empty. Add an input or remove the group.")
         groups.append({"title": title or "", "display": display, "inputs": entries})
     raw_fixed = raw.get("fixed") or {}
     if not isinstance(raw_fixed, Mapping):
-        problems.add("inputs.fixed", "inputs.fixed maps input names to values")
+        problems.add("inputs.fixed", "The fixed values are written wrong. Give each input name a value.")
         raw_fixed = {}
     for name, value in raw_fixed.items():
         field = f"inputs.fixed.{name}"
         port = ports.get(name)
         if port is None:
-            problems.add(field, f"Input {name!r} is not declared in lab.yaml io.inputs", input=str(name))
+            problems.add(field, f'This Lab has no input called "{name}".', input=str(name))
             continue
         if name in seen:
-            problems.add(field, f"Input {name} is both shown and fixed", input=name)
+            problems.add(field, f'Choose one for "{name}": people fill it in, or you set it.', input=name)
             continue
         kind = _kind(port)
         if kind == "file" or isinstance(value, (list, dict)) or value is None:
-            problems.add(field, "Only number, text and switch inputs can be fixed", input=name)
+            problems.add(field, "You can only set a value for number, text and yes/no inputs.", input=name)
             continue
         if kind in {"number", "integer"} and not _number(value):
-            problems.add(field, f"{name} needs a number", input=name)
+            problems.add(field, f'"{name}" has to be a number.', input=name)
             continue
         low, high = _bounds(port)
         if _number(value) and ((low is not None and value < low) or (high is not None and value > high)):
-            problems.add(field, f"The fixed value for {name} is outside the Lab's range", input=name)
+            problems.add(field, f'The value you set for "{name}" goes past what the Lab allows.', input=name)
             continue
         allowed = port.get("allowed_values")
         if isinstance(allowed, list) and value not in allowed:
-            problems.add(field, f"The fixed value for {name} is not an allowed value", input=name)
+            problems.add(field, f'The Lab doesn\'t allow the value you set for "{name}".', input=name)
             continue
         fixed[name] = value
     for name, port in ports.items():
@@ -406,7 +406,7 @@ def _inputs(problems: _Problems, raw: Any, ports: Mapping[str, Mapping[str, Any]
         if port.get("required"):
             problems.add(
                 "inputs.groups",
-                f"Required input {name} must be shown in a group or given a fixed value",
+                f'The Lab needs "{name}". Let people fill it in, or set it yourself.',
                 input=name,
             )
     return groups, fixed
@@ -424,47 +424,47 @@ def _outputs(problems: _Problems, raw: Any, outputs: Mapping[str, Mapping[str, A
     if raw is None:
         raw = {}
     if not isinstance(raw, Mapping):
-        problems.add("outputs", "outputs must be a mapping with headline, sections and report")
+        problems.add("outputs", "The outputs part of the app file is written wrong. It should have headline, sections and report.")
         return {"headline": [], "sections": [], "report": []}
     unknown = sorted(set(raw) - {"headline", "sections", "report"})
     if unknown:
-        problems.add(f"outputs.{unknown[0]}", f"Unknown outputs setting: {unknown[0]}")
+        problems.add(f"outputs.{unknown[0]}", f'We don\'t know the setting "{unknown[0]}". Check the spelling or remove it.')
     headline = []
     raw_headline = raw.get("headline") or []
     if not isinstance(raw_headline, list) or len(raw_headline) > MAX_HEADLINE:
-        problems.add("outputs.headline", f"outputs.headline lists up to {MAX_HEADLINE} values")
+        problems.add("outputs.headline", f"You can have up to {MAX_HEADLINE} headline results, written as a list.")
         raw_headline = []
     for index, item in enumerate(raw_headline):
         field = f"outputs.headline[{index}]"
         item = {"value": item} if isinstance(item, str) else item
         if not isinstance(item, Mapping) or not _output_name(item.get("value"), outputs):
-            problems.add(field, "Each headline value names an output declared in lab.yaml io.outputs")
+            problems.add(field, "This headline result isn't in the Lab. Remove it or pick another.")
             continue
         entry = {"value": item["value"]}
         for key, limit in (("label", 40), ("unit", 20)):
             if key in item:
                 text = _text(item[key], minimum=1, maximum=limit)
                 if text is None:
-                    problems.add(f"{field}.{key}", f"{key} must be text up to {limit} characters")
+                    problems.add(f"{field}.{key}", f"The {key} is empty or too long. Keep it to {limit} characters.")
                 else:
                     entry[key] = text
         headline.append(entry)
     sections = []
     raw_sections = raw.get("sections") or []
     if not isinstance(raw_sections, list) or len(raw_sections) > MAX_SECTIONS:
-        problems.add("outputs.sections", f"outputs.sections lists up to {MAX_SECTIONS} results")
+        problems.add("outputs.sections", f"You can have up to {MAX_SECTIONS} sections, written as a list.")
         raw_sections = []
     for index, item in enumerate(raw_sections):
         field = f"outputs.sections[{index}]"
         item = {"render": item} if isinstance(item, str) else item
         if not isinstance(item, Mapping) or not _output_name(item.get("render"), outputs):
-            problems.add(field, "Each section renders an output declared in lab.yaml io.outputs")
+            problems.add(field, "This section's result isn't in the Lab. Remove it or pick another.")
             continue
         entry = {"render": item["render"]}
         if "title" in item:
             title = _text(item["title"], minimum=1, maximum=60)
             if title is None:
-                problems.add(f"{field}.title", "title must be text up to 60 characters")
+                problems.add(f"{field}.title", "The title is empty or too long. Keep it to 60 characters.")
             else:
                 entry["title"] = title
         sections.append(entry)
@@ -473,7 +473,7 @@ def _outputs(problems: _Problems, raw: Any, outputs: Mapping[str, Mapping[str, A
         if item == REPORT_HEADLINE or _output_name(item, outputs):
             report.append(item)
         else:
-            problems.add(f"outputs.report[{index}]", "The report lists headline or declared outputs")
+            problems.add(f"outputs.report[{index}]", "This report result isn't in the Lab. Remove it or pick another.")
     return {"headline": headline, "sections": sections, "report": report}
 
 
@@ -488,19 +488,19 @@ def _examples(
 ):
     examples = []
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_EXAMPLES:
-        problems.add("examples", f"List 1 to {MAX_EXAMPLES} worked examples; the first is the readiness test")
+        problems.add("examples", f"Add at least one example, and no more than {MAX_EXAMPLES}. We test the app with the first one.")
         return examples
     for index, item in enumerate(raw):
         field = f"examples[{index}]"
         if not isinstance(item, Mapping):
-            problems.add(field, "Each example has a title and inputs")
+            problems.add(field, "Each example needs a title and inputs.")
             continue
         title = _text(item.get("title"), minimum=1, maximum=80)
         if title is None:
-            problems.add(f"{field}.title", "Each example needs a title up to 80 characters")
+            problems.add(f"{field}.title", "Give each example a title, up to 80 characters.")
         values = item.get("inputs") or {}
         if not isinstance(values, Mapping):
-            problems.add(f"{field}.inputs", "Example inputs map input names to values")
+            problems.add(f"{field}.inputs", "This example's inputs are written wrong. Give each input name a value.")
             continue
         result: dict[str, Any] = {}
         for name, value in values.items():
@@ -508,24 +508,24 @@ def _examples(
             if port is None:
                 problems.add(
                     f"{field}.inputs.{name}",
-                    f"Input {name!r} is not declared in lab.yaml io.inputs",
+                    f'This Lab has no input called "{name}".',
                     input=str(name),
                 )
                 continue
             if name in fixed:
-                problems.add(f"{field}.inputs.{name}", f"{name} is fixed by the app", input=name)
+                problems.add(f"{field}.inputs.{name}", f'You already set "{name}" for everyone. Remove it from this example.', input=name)
                 continue
             if _kind(port) == "file":
                 path = _lab_path(slug, value) if isinstance(value, str) else None
                 if path is None or path not in sizes:
                     problems.add(
                         f"{field}.inputs.{name}",
-                        f"Example file for {name} must be a file in apps/{slug}/",
+                        f'We can\'t find the example file for "{name}". Add it again in apps/{slug}/.',
                         input=name,
                     )
                     continue
                 if sizes[path] > MAX_EXAMPLE_FILE_BYTES:
-                    problems.add(f"{field}.inputs.{name}", "Example files are at most 20 MB", input=name)
+                    problems.add(f"{field}.inputs.{name}", "This example file is too big. Keep it under 20 MB.", input=name)
                     continue
             result[name] = value
         for name, port in ports.items():
@@ -535,7 +535,7 @@ def _examples(
                 and name not in fixed
                 and name not in result
             ):
-                problems.add(f"{field}.inputs", f"The example needs a value for {name}", input=name)
+                problems.add(f"{field}.inputs", f'Fill in "{name}" for this example.', input=name)
         examples.append({"title": title or "", "inputs": result})
     return examples
 
@@ -544,21 +544,21 @@ def _compute(problems: _Problems, raw: Any) -> dict[str, Any]:
     if raw is None:
         return {}
     if not isinstance(raw, Mapping):
-        problems.add("compute", "compute must be a mapping with profile and max_containers")
+        problems.add("compute", "The compute part of the app file is written wrong. It should have profile and max_containers.")
         return {}
     unknown = sorted(set(raw) - {"profile", "max_containers"})
     if unknown:
-        problems.add(f"compute.{unknown[0]}", f"Unknown compute setting: {unknown[0]}")
+        problems.add(f"compute.{unknown[0]}", f'We don\'t know the setting "{unknown[0]}". Check the spelling or remove it.')
     result: dict[str, Any] = {}
     if "profile" in raw:
         if not isinstance(raw["profile"], str) or not raw["profile"]:
-            problems.add("compute.profile", "compute.profile names a compute profile")
+            problems.add("compute.profile", "Pick a compute size.")
         else:
             result["profile"] = raw["profile"]
     if "max_containers" in raw:
         value = raw["max_containers"]
         if type(value) is not int or not 1 <= value <= MAX_CONTAINERS:
-            problems.add("compute.max_containers", f"Choose between 1 and {MAX_CONTAINERS} concurrent runs")
+            problems.add("compute.max_containers", f"Choose from 1 to {MAX_CONTAINERS} runs at the same time.")
         else:
             result["max_containers"] = value
     return result
@@ -581,27 +581,27 @@ def validate_app(
     file = app_file(slug)
     problems = _Problems(file)
     if not SLUG_PATTERN.fullmatch(slug):
-        problems.add("", "App folders use lowercase letters, digits and dashes (2 to 40)", file=f"{APPS_DIR}/{slug}/")
+        problems.add("", "Name the app folder with small letters, numbers and dashes (2 to 40).", file=f"{APPS_DIR}/{slug}/")
     if sizes.get(file, 0) > MAX_YAML_BYTES:
-        problems.add("", "app.yaml is larger than 64 KB")
+        problems.add("", "The app file is too big. Keep app.yaml under 64 KB.")
     if not isinstance(document, Mapping):
-        problems.add("", "app.yaml must be a mapping")
+        problems.add("", "We can't read the app file. app.yaml should be a list of settings, like name: My app.")
         raise AppPackageError(problems.items)
     unknown = sorted(set(document) - _TOP_LEVEL)
     for key in unknown:
-        problems.add(key, f"Unknown app setting: {key}")
+        problems.add(key, f'We don\'t know the setting "{key}". Check the spelling or remove it.')
     schema = document.get("schema", APP_SCHEMA_VERSION)
     if schema != APP_SCHEMA_VERSION:
-        problems.add("schema", f"This platform reads app schema {APP_SCHEMA_VERSION}")
+        problems.add("schema", f"This app file is for a different version. Set schema to {APP_SCHEMA_VERSION}.")
     name = _text(document.get("name"), minimum=3, maximum=60)
     if name is None:
-        problems.add("name", "name is required, 3 to 60 characters")
+        problems.add("name", "Give your app a name, 3 to 60 characters long.")
     tagline = _text(document.get("tagline"), minimum=1, maximum=120) if "tagline" in document else None
     if "tagline" in document and tagline is None:
-        problems.add("tagline", "tagline is text up to 120 characters")
+        problems.add("tagline", "Keep the tagline to 120 characters.")
     category = document.get("category", "other")
     if category not in CATEGORIES:
-        problems.add("category", f"category must be one of: {', '.join(CATEGORIES)}")
+        problems.add("category", f"Pick one of these fields: {', '.join(CATEGORIES)}.")
         category = "other"
     logo = _file_field(
         problems, "logo", document.get("logo"), slug=slug, sizes=sizes, types=LOGO_TYPES, maximum=MAX_LOGO_BYTES
@@ -669,14 +669,14 @@ def validate_tree(
         parts = path.split("/")
         if parts[0] == APPS_DIR and len(parts) == 2:
             problems.append(
-                {"file": path, "field": "", "message": f"Put app files in {APPS_DIR}/<app>/, not directly in {APPS_DIR}/"}
+                {"file": path, "field": "", "message": f"Move this file into the app's own folder, like {APPS_DIR}/my-app/."}
             )
     for slug in app_slugs(sizes):
         file = app_file(slug)
         try:
             document = parse(read(file))
         except ValueError as exc:
-            problems.append({"file": file, "field": "", "message": f"app.yaml is not valid YAML: {exc}"})
+            problems.append({"file": file, "field": "", "message": f"There's a typo in the app file, so we can't read it. {exc}"})
             continue
         try:
             apps[slug] = validate_app(slug, document, lab_manifest=lab_manifest, sizes=sizes, read=read)
