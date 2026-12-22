@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.0.48] - 2026-12-22
+
+### Added
+
+- `biosimulant labs run --run-dir` gives each run its own working directory.
+  Create `outputs/` there or use `BSIM_OUTPUT_DIR` to write files. The CLI lists
+  generated files in `output-manifest.json` with relative paths and checksums,
+  including files saved before a run failed.
+
 ### Changed
 
 - App file checks (`biosimulant labs app validate` and Studio) say what is wrong in
@@ -545,7 +554,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Preserve the legacy `biosim` import path and `python -m biosim` compatibility
   command for existing model packages.
 
-[Unreleased]: https://github.com/Biosimulant/biosimulant/compare/v0.0.35...HEAD
+[Unreleased]: https://github.com/Biosimulant/biosimulant/compare/v0.0.48...HEAD
+[0.0.48]: https://github.com/Biosimulant/biosimulant/compare/v0.0.47...v0.0.48
 [0.0.19]: https://github.com/Biosimulant/biosimulant/compare/v0.0.18...v0.0.19
 [0.0.18]: https://github.com/Biosimulant/biosimulant/compare/v0.0.17...v0.0.18
 [0.0.17]: https://github.com/Biosimulant/biosimulant/compare/v0.0.16...v0.0.17
