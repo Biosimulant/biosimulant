@@ -167,7 +167,6 @@ def execution_directory(args):
     original = Path.cwd()
     previous = os.environ.get("BSIM_OUTPUT_DIR")
     outputs = root / "outputs"
-    outputs.mkdir()
     try:
         os.environ["BSIM_OUTPUT_DIR"] = str(outputs)
         os.chdir(root)

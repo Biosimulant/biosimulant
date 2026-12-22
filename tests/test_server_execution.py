@@ -216,7 +216,7 @@ def test_run_directory_inventories_undeclared_files_and_restores_cwd(tmp_path, m
     args = SimpleNamespace(_server_run_started=root)
     with execution_directory(args):
         path = Path(os.environ["BSIM_OUTPUT_DIR"]) / "nested"
-        path.mkdir()
+        path.mkdir(parents=True)
         Path("outputs/nested/x.csv").write_text("x")
         Path("outputs/link.csv").symlink_to(tmp_path / "private.csv")
     assert Path.cwd() == original
