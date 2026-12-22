@@ -103,7 +103,7 @@ def test_unknown_input_names_file_field_and_input():
     assert {
         "file": "apps/colony-counter/app.yaml",
         "field": "inputs.groups[0].inputs[1].name",
-        "message": "Input 'colour' is not declared in lab.yaml io.inputs",
+        "message": 'This Lab has no input called "colour".',
         "input": "colour",
     } in found
 
@@ -121,7 +121,7 @@ def test_bounds_may_only_narrow_the_lab():
     found = problems(document(inputs={"groups": [{"title": "Plate", "inputs": ["plate_image"]}, group]}))
     assert found[0]["field"] == "inputs.groups[1].inputs[0].min"
     found = problems(document(inputs={"groups": [{"title": "Plate", "inputs": ["plate_image"]}], "fixed": {"medium": "MRS"}}))
-    assert found[0]["message"] == "The fixed value for medium is not an allowed value"
+    assert found[0]["message"] == 'The Lab doesn\'t allow the value you set for "medium".'
 
 
 def test_required_input_without_default_must_be_shown():
@@ -235,4 +235,4 @@ def test_cli_entry_point(tmp_path, capsys):
     write_lab(tmp_path / "bad", document(category="botany"))
     with pytest.raises(SystemExit):
         main(["labs", "app", "validate", str(tmp_path / "bad")])
-    assert "category must be one of" in capsys.readouterr().out
+    assert "Pick one of these fields" in capsys.readouterr().out
