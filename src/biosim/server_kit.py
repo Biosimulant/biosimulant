@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+from contextlib import contextmanager
 import shutil
 import signal
 import tempfile
@@ -155,6 +157,55 @@ def start_run_directory(args, lab: Path) -> None:
         pass  # Embedded callers outside the main thread do not own signals.
 
 
+@contextmanager
+def execution_directory(args):
+    """Scope legacy outputs/ and BSIM_OUTPUT_DIR to one local CLI run."""
+    root = getattr(args, "_server_run_started", None)
+    if root is None:
+        yield
+        return
+    original = Path.cwd()
+    previous = os.environ.get("BSIM_OUTPUT_DIR")
+    outputs = root / "outputs"
+    outputs.mkdir()
+    try:
+        os.environ["BSIM_OUTPUT_DIR"] = str(outputs)
+        os.chdir(root)
+        yield
+    finally:
+        os.chdir(original)
+        if previous is None:
+            os.environ.pop("BSIM_OUTPUT_DIR", None)
+        else:
+            os.environ["BSIM_OUTPUT_DIR"] = previous
+
+
+def _generated_manifest(root: Path, files: dict) -> list[dict]:
+    skipped = []
+    outputs = root / "outputs"
+    if outputs.is_symlink():
+        return [{"reason": "invalid_path"}]
+    if not outputs.exists():
+        return []
+    for parent, dirs, names in os.walk(outputs, followlinks=False):
+        folder = Path(parent)
+        for name in list(dirs):
+            if name.startswith(".") or name == "__pycache__" or (folder / name).is_symlink():
+                dirs.remove(name)
+                skipped.append({"reason": "invalid_path"})
+        for name in sorted(names):
+            path = folder / name
+            if name.startswith(".") or path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+                skipped.append({"reason": "invalid_path"})
+                continue
+            if str(path) not in files:
+                files[str(path)] = {
+                    "path": str(path), "relative_path": path.relative_to(root).as_posix(),
+                    "size_bytes": path.stat().st_size, "sha256": file_sha256(path),
+                }
+    return skipped
+
+
 def restore_run_signals(args) -> None:
     if hasattr(args, "_server_previous_sigterm"):
         signal.signal(signal.SIGTERM, args._server_previous_sigterm)
@@ -170,8 +221,8 @@ def finish_run_directory(args, result: dict | None = None, error: str | None = N
     document.update(status="cancelled" if cancelled else "failed" if error else "completed", completed_at=datetime.now(timezone.utc).isoformat())
     if error:
         document["error"] = error
+    files: dict[str, dict] = {}
     if result is not None:
-        files: dict[str, dict] = {}
         def visit(value):
             if isinstance(value, dict):
                 for child in value.values(): visit(child)
@@ -184,8 +235,10 @@ def finish_run_directory(args, result: dict | None = None, error: str | None = N
                 elif path.is_relative_to(root):
                     raise PackageError(f"A declared run output disappeared: {path}")
         visit(result.get("outputs", {}))
-        (root / "output-manifest.json").write_text(json.dumps({"files": list(files.values())}, indent=2) + "\n")
         document["execution_outcome"] = result.get("execution_outcome") or (result.get("execution") or {}).get("outcome")
+    skipped = _generated_manifest(root, files)
+    manifest = {"files": list(files.values()), "skipped": skipped}
+    (root / "output-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     temporary = root / "run-status.json.partial"
     temporary.write_text(json.dumps(document, indent=2) + "\n")
     temporary.replace(status)

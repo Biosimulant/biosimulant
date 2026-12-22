@@ -203,3 +203,25 @@ def test_prepared_environment_real_child_reuse_and_drift(tmp_path):
     record["installed"]["packages"].append(["forged", "1.0"])
     receipt.write_text(json.dumps(record))
     assert not preflight(package, prepared_environment=environment)["ready"]
+
+
+def test_run_directory_inventories_undeclared_files_and_restores_cwd(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from biosim.server_kit import execution_directory, finish_run_directory
+
+    original = Path.cwd()
+    monkeypatch.setenv("BSIM_OUTPUT_DIR", "prior")
+    root = tmp_path / "run"
+    root.mkdir()
+    args = SimpleNamespace(_server_run_started=root)
+    with execution_directory(args):
+        path = Path(os.environ["BSIM_OUTPUT_DIR"]) / "nested"
+        path.mkdir()
+        Path("outputs/nested/x.csv").write_text("x")
+        Path("outputs/link.csv").symlink_to(tmp_path / "private.csv")
+    assert Path.cwd() == original
+    assert os.environ["BSIM_OUTPUT_DIR"] == "prior"
+    finish_run_directory(args, error="partial run")
+    manifest = json.loads((root / "output-manifest.json").read_text())
+    assert [item["relative_path"] for item in manifest["files"]] == ["outputs/nested/x.csv"]
+    assert manifest["skipped"] == [{"reason": "invalid_path"}]
