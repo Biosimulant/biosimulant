@@ -1003,17 +1003,23 @@ def _main_labs(argv: list[str], *, prog: str = "biosimulant labs") -> None:
                         run_kwargs["dependency_root"] = args.dependency_root
                     if args.unpack_root is not None:
                         run_kwargs["unpack_root"] = args.unpack_root.expanduser().resolve()
-                    if source is not None:
-                        if prepared_python is not None:
-                            raise PackageError("Use --run-dir with a prepared environment; external bundles remain a separate export.")
-                        result = _run_and_bundle(package_file, args, source, run_kwargs)
-                    elif prepared_python is not None:
-                        from .managed_runtime import run_child_package
-                        result = run_child_package(prepared_python, package_file, install_deps=False,
-                                                   dependency_root=args.dependency_root, unpack_root=args.unpack_root,
-                                                   dependency_logger=_stderr_line_logger)
-                    else:
-                        result = _run_package_for_cli(package_file, **run_kwargs)
+                    from .server_kit import execution_directory
+                    if args.run_dir:
+                        package_file = package_file.resolve()
+                        if args.dependency_root:
+                            run_kwargs["dependency_root"] = args.dependency_root.expanduser().resolve()
+                    with execution_directory(args):
+                        if source is not None:
+                            if prepared_python is not None:
+                                raise PackageError("Use --run-dir with a prepared environment; external bundles remain a separate export.")
+                            result = _run_and_bundle(package_file, args, source, run_kwargs)
+                        elif prepared_python is not None:
+                            from .managed_runtime import run_child_package
+                            result = run_child_package(prepared_python, package_file, install_deps=False,
+                                                       dependency_root=run_kwargs.get("dependency_root"), unpack_root=run_kwargs.get("unpack_root"),
+                                                       dependency_logger=_stderr_line_logger)
+                        else:
+                            result = _run_package_for_cli(package_file, **run_kwargs)
                     if local_capability is not None:
                         result = {**result, "local_execution": local_capability}
                     if args.report_file:
