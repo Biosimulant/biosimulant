@@ -13,6 +13,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `apps/<slug>/app.yaml` names the groups to pick from; the form shows only the
   picked group, and a run takes only its inputs. Apps without it are unchanged.
 
+### Changed
+
+- `compute.max_containers` in `apps/<slug>/app.yaml` can be up to 100, not 5: how
+  many runs of the app can go at once.
+
 ## [0.0.48] - 2026-12-22
 
 ### Added

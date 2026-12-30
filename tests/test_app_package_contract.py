@@ -98,6 +98,12 @@ def test_valid_app_is_normalized():
     assert app["compute"] == {"profile": "standard", "max_containers": 2}
 
 
+def test_an_app_can_ask_for_100_runs_at_once():
+    assert validate(document(compute={"max_containers": 100}))["compute"]["max_containers"] == 100
+    found = problems(document(compute={"max_containers": 101}))
+    assert found[0]["message"] == "Choose from 1 to 100 runs at the same time."
+
+
 def test_unknown_input_names_file_field_and_input():
     found = problems(document(inputs={"groups": [{"title": "Plate", "inputs": ["plate_image", "colour"]}]}))
     assert {
