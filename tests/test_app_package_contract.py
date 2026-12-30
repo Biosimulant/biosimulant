@@ -236,3 +236,88 @@ def test_cli_entry_point(tmp_path, capsys):
     with pytest.raises(SystemExit):
         main(["labs", "app", "validate", str(tmp_path / "bad")])
     assert "Pick one of these fields" in capsys.readouterr().out
+
+
+CHOICE_LAB = {
+    "io": {
+        "inputs": [
+            {"name": "smiles", "value_type": "string", "required": False, "default": ""},
+            {"name": "molecule_id", "value_type": "string", "required": False, "default": "molecule-1"},
+            {"name": "csv_text", "value_type": "string", "required": False, "default": ""},
+            {"name": "csv_file", "value_type": "file", "format": "csv", "required": False},
+        ],
+        "outputs": [{"name": "report", "maps_to": "m.report"}],
+    }
+}
+
+
+def choice_document(**changes):
+    inputs = {
+        "groups": [
+            {"title": "One molecule", "inputs": ["smiles", "molecule_id"]},
+            {"title": "Upload a CSV", "inputs": ["csv_file"]},
+            {"title": "Paste a CSV", "inputs": ["csv_text"]},
+        ],
+        "choices": [{"title": "Add molecules", "groups": ["One molecule", "Upload a CSV", "Paste a CSV"]}],
+        **changes.pop("inputs", {}),
+    }
+    return {"name": "Descriptors", "inputs": inputs, "examples": [{"title": "Aspirin", "inputs": {"smiles": "CCO"}}], **changes}
+
+
+def choice_check(doc, lab=CHOICE_LAB):
+    return validate_app("chem", doc, lab_manifest=lab, sizes={"apps/chem/app.yaml": 10}, read=lambda path: b"")
+
+
+def choice_problems(doc, lab=CHOICE_LAB):
+    with pytest.raises(AppPackageError) as caught:
+        choice_check(doc, lab)
+    return [(item["field"], item["message"]) for item in caught.value.problems]
+
+
+def test_choice_names_its_groups_and_the_inputs_that_use_each():
+    assert choice_check(choice_document())["inputs"]["choices"] == [
+        {
+            "title": "Add molecules",
+            "options": [
+                {"title": "One molecule", "inputs": ["smiles", "molecule_id"], "needs": ["smiles"]},
+                {"title": "Upload a CSV", "inputs": ["csv_file"], "needs": ["csv_file"]},
+                {"title": "Paste a CSV", "inputs": ["csv_text"], "needs": ["csv_text"]},
+            ],
+        }
+    ]
+
+
+def test_app_without_choices_keeps_its_normalized_form():
+    assert set(validate(document())["inputs"]) == {"groups", "fixed"}
+
+
+@pytest.mark.parametrize(
+    ("choices", "field"),
+    [
+        ("One molecule", "inputs.choices"),
+        (["One molecule"], "inputs.choices[0]"),
+        ([{"title": "T", "groups": ["One molecule"]}], "inputs.choices[0].groups"),
+        ([{"title": "T", "groups": ["One molecule", "Nope"]}], "inputs.choices[0].groups[1]"),
+        ([{"title": "T", "groups": ["One molecule", "One molecule"]}], "inputs.choices[0].groups[1]"),
+        ([{"groups": ["One molecule", "Paste a CSV"]}], "inputs.choices[0].title"),
+        ([{"title": "T", "groups": ["One molecule", "Paste a CSV"], "pick": 1}], "inputs.choices[0].pick"),
+    ],
+)
+def test_choice_mistakes_name_their_field(choices, field):
+    assert field in [found for found, _ in choice_problems(choice_document(inputs={"choices": choices}))]
+
+
+@pytest.mark.parametrize("values", [{}, {"smiles": "CCO", "csv_text": "a,b"}, {"molecule_id": "x"}, {"smiles": ""}])
+def test_each_example_uses_exactly_one_way(values):
+    found = choice_problems(choice_document(examples=[{"title": "E", "inputs": values}]))
+    assert found == [("examples[0].inputs", "Fill in exactly one of these for this example: One molecule, Upload a CSV, Paste a CSV.")]
+
+
+def test_choice_refuses_inputs_the_lab_always_needs_or_always_fills():
+    ports = [dict(port) for port in CHOICE_LAB["io"]["inputs"]]
+    del ports[3]["required"]  # a file is needed unless lab.yaml says otherwise
+    ports[2]["default"] = "molecule_id,smiles"
+    lab = {"io": {**CHOICE_LAB["io"], "inputs": ports}}
+    found = choice_problems(choice_document(), lab)
+    assert any(field == "inputs.choices[0].groups[1]" and "always needs" in text for field, text in found)
+    assert any(field == "inputs.choices[0].groups[2]" and "already has a value" in text for field, text in found)

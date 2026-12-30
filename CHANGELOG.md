@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Apps can ask people to pick one way to give their input. `inputs.choices` in
+  `apps/<slug>/app.yaml` names the groups to pick from; the form shows only the
+  picked group, and a run takes only its inputs. Apps without it are unchanged.
+
 ## [0.0.48] - 2026-12-22
 
 ### Added
