@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.0.49] - 2026-12-31
+
 ### Added
 
 - Apps can ask people to pick one way to give their input. `inputs.choices` in
@@ -565,7 +567,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Preserve the legacy `biosim` import path and `python -m biosim` compatibility
   command for existing model packages.
 
-[Unreleased]: https://github.com/Biosimulant/biosimulant/compare/v0.0.48...HEAD
+[Unreleased]: https://github.com/Biosimulant/biosimulant/compare/v0.0.49...HEAD
+[0.0.49]: https://github.com/Biosimulant/biosimulant/compare/v0.0.48...v0.0.49
 [0.0.48]: https://github.com/Biosimulant/biosimulant/compare/v0.0.47...v0.0.48
 [0.0.19]: https://github.com/Biosimulant/biosimulant/compare/v0.0.18...v0.0.19
 [0.0.18]: https://github.com/Biosimulant/biosimulant/compare/v0.0.17...v0.0.18
