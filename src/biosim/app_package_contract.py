@@ -43,10 +43,11 @@ WIDGETS = {
 }
 REPORT_HEADLINE = "headline"
 MAX_GROUPS = 8
+MAX_CHOICES = 4
 MAX_HEADLINE = 4
 MAX_SECTIONS = 12
 MAX_EXAMPLES = 6
-MAX_CONTAINERS = 5
+MAX_CONTAINERS = 100
 MAX_YAML_BYTES = 64 * 1024
 MAX_TEXT_BYTES = 48 * 1024
 MAX_LOGO_BYTES = 256 * 1024
@@ -333,8 +334,8 @@ def _inputs(problems: _Problems, raw: Any, ports: Mapping[str, Mapping[str, Any]
         raw = {}
     if not isinstance(raw, Mapping):
         problems.add("inputs", "The inputs part of the app file is written wrong. It should have groups and fixed.")
-        return groups, fixed
-    unknown = sorted(set(raw) - {"groups", "fixed"})
+        return groups, fixed, []
+    unknown = sorted(set(raw) - {"groups", "fixed", "choices"})
     if unknown:
         problems.add(f"inputs.{unknown[0]}", f'We don\'t know the setting "{unknown[0]}". Check the spelling or remove it.')
     seen: set[str] = set()
@@ -409,7 +410,80 @@ def _inputs(problems: _Problems, raw: Any, ports: Mapping[str, Mapping[str, Any]
                 f'The Lab needs "{name}". Let people fill it in, or set it yourself.',
                 input=name,
             )
-    return groups, fixed
+    return groups, fixed, _choices(problems, raw.get("choices"), groups, ports)
+
+
+def _blank(value: Any) -> bool:
+    return value is None or value == ""
+
+
+def _choice_option(
+    problems: _Problems, field: str, group: Mapping[str, Any], ports: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any]:
+    """One way to fill a choice in. ``needs`` are its inputs that start empty: filling one in uses this way."""
+    names = [item["name"] for item in group["inputs"]]
+    for name in names:
+        # A file is needed unless lab.yaml says otherwise, so a choice asks it to.
+        if ports[name].get("required", _kind(ports[name]) == "file"):
+            problems.add(
+                field,
+                f'The Lab always needs "{name}", so it can\'t be part of a choice. Set required: false for it in lab.yaml.',
+                input=name,
+            )
+    needs = [name for name in names if _blank(ports[name].get("default"))]
+    if names and not needs:
+        problems.add(
+            field,
+            f'Every input in "{group["title"]}" already has a value, so we can\'t tell when people use it. '
+            "Add an input that starts empty.",
+        )
+    return {"title": group["title"], "inputs": names, "needs": needs}
+
+
+def _choices(
+    problems: _Problems,
+    raw: Any,
+    groups: list[dict[str, Any]],
+    ports: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Groups people pick one of: the form shows only that group, and a run takes only its inputs."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_CHOICES:
+        problems.add("inputs.choices", f"The app can have up to {MAX_CHOICES} choices, written as a list.")
+        return []
+    choices: list[dict[str, Any]] = []
+    used: set[str] = set()
+    for index, item in enumerate(raw):
+        field = f"inputs.choices[{index}]"
+        if not isinstance(item, Mapping):
+            problems.add(field, "Each choice needs a title and the groups to pick from.")
+            continue
+        unknown = sorted(set(item) - {"title", "groups"})
+        if unknown:
+            problems.add(f"{field}.{unknown[0]}", f'We don\'t know the setting "{unknown[0]}". Check the spelling or remove it.')
+        title = _text(item.get("title"), minimum=1, maximum=60)
+        if title is None:
+            problems.add(f"{field}.title", "Give each choice a title, up to 60 characters.")
+        names = item.get("groups")
+        if not isinstance(names, list) or len(names) < 2:
+            problems.add(f"{field}.groups", "A choice needs at least two groups to pick from.")
+            continue
+        options = []
+        for position, name in enumerate(names):
+            at = f"{field}.groups[{position}]"
+            text = _text(name, minimum=1, maximum=60)
+            matches = [group for group in groups if text and group["title"] == text]
+            if len(matches) != 1:
+                problems.add(at, "Name one of this app's groups by its title. Each title has to be different.")
+                continue
+            if text in used:
+                problems.add(at, f'"{text}" is already in a choice. Remove one.')
+                continue
+            used.add(text)
+            options.append(_choice_option(problems, at, matches[0], ports))
+        choices.append({"title": title or "", "options": options})
+    return choices
 
 
 def _output_name(value: Any, outputs: Mapping[str, Any]) -> bool:
@@ -484,6 +558,7 @@ def _examples(
     slug: str,
     ports: Mapping[str, Mapping[str, Any]],
     fixed: Mapping[str, Any],
+    choices: Iterable[Mapping[str, Any]],
     sizes: Mapping[str, int],
 ):
     examples = []
@@ -536,6 +611,15 @@ def _examples(
                 and name not in result
             ):
                 problems.add(f"{field}.inputs", f'Fill in "{name}" for this example.', input=name)
+        for choice in choices:
+            filled = [
+                option
+                for option in choice["options"]
+                if any(not _blank(values.get(need)) for need in option["needs"])
+            ]
+            if len(filled) != 1:
+                names = ", ".join(option["title"] for option in choice["options"])
+                problems.add(f"{field}.inputs", f"Fill in exactly one of these for this example: {names}.")
         examples.append({"title": title or "", "inputs": result})
     return examples
 
@@ -626,10 +710,10 @@ def validate_app(
         problems, "caveats", document.get("caveats"), slug=slug, sizes=sizes, types=TEXT_TYPES, maximum=MAX_TEXT_BYTES
     )
     ports, outputs = lab_ports(lab_manifest)
-    groups, fixed = _inputs(problems, document.get("inputs"), ports)
+    groups, fixed, choices = _inputs(problems, document.get("inputs"), ports)
     shaped = _outputs(problems, document.get("outputs"), outputs)
     examples = _examples(
-        problems, document.get("examples"), slug=slug, ports=ports, fixed=fixed, sizes=sizes
+        problems, document.get("examples"), slug=slug, ports=ports, fixed=fixed, choices=choices, sizes=sizes
     )
     compute = _compute(problems, document.get("compute"))
     if problems.items:
@@ -644,7 +728,7 @@ def validate_app(
         "cover": cover,
         "about": about,
         "caveats": caveats,
-        "inputs": {"groups": groups, "fixed": fixed},
+        "inputs": {"groups": groups, "fixed": fixed, **({"choices": choices} if choices else {})},
         "outputs": shaped,
         "examples": examples,
         "compute": compute,
